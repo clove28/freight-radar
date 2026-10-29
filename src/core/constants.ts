@@ -34,6 +34,13 @@ export const TIME_SCORE = [
 ] as const;
 export const TIME_SCORE_FALLBACK = 25;
 
+/**
+ * 装货时间标签解析失败时的兜底小时数（24 × 7 = 一周后）。
+ * 含义：拿不到「今天/明天 HH:MM」这类可解析标签时，不当作即将装货，
+ * 也不当作已过期，而是按一周后处理 → 落到 TIME_SCORE 最远档之外，取 TIME_SCORE_FALLBACK。
+ */
+export const PICKUP_UNKNOWN_HOURS = 24 * 7;
+
 /** 车型完全匹配时给满分，否则按 0 处理（车型不符直接过滤掉更合理，这里保留一个低分兜底） */
 export const TRUCK_MATCH_SCORE = 100;
 export const TRUCK_MISMATCH_SCORE = 20;

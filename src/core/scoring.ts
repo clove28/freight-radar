@@ -14,6 +14,7 @@ import {
   MAX_TOP_N,
   PER_KM_BEST,
   PER_KM_WORST,
+  PICKUP_UNKNOWN_HOURS,
   ROUTE_EXACT_SCORE,
   ROUTE_NONE_SCORE,
   ROUTE_SAME_DEST_SCORE,
@@ -71,7 +72,7 @@ export function scoreTime(cargo: Cargo): number {
 /** 解析装货时间标签 → 距现在小时数（演示数据的简单解析） */
 export function hoursUntilPickup(pickup: string): number {
   const m = pickup.match(/(今天|明天)\s*(\d{1,2}):(\d{2})/);
-  if (!m) return 24 * 7;
+  if (!m) return PICKUP_UNKNOWN_HOURS;
   const [, day, hh, mm] = m;
   const now = new Date();
   const target = new Date(now);

@@ -3,9 +3,11 @@
  * 验证：各分项规则与权重合成、过滤条件、排序。
  */
 import { describe, expect, it } from 'vitest';
+import { PICKUP_UNKNOWN_HOURS, TIME_SCORE, TIME_SCORE_FALLBACK } from '../src/core/constants.js';
 import { calcCost } from '../src/core/cost.js';
 import {
   filterCargoes,
+  hoursUntilPickup,
   normalizeTopN,
   rankCargoes,
   scoreBackhaul,
@@ -13,6 +15,7 @@ import {
   scoreCargoWithCost,
   scoreIncome,
   scoreRoute,
+  scoreTime,
   scoreVehicle,
 } from '../src/core/scoring.js';
 import type { Cargo, DriverQuery, Vehicle } from '../src/core/types.js';
@@ -82,6 +85,24 @@ describe('scoreVehicle 车型分', () => {
   it('车档案没填车型时不再给满分（未知 ≠ 匹配）', () => {
     const noTruck: Vehicle = { ...vehicle, truck: '' };
     expect(scoreVehicle(mk('c', {}), noTruck)).toBe(20);
+  });
+});
+
+describe('hoursUntilPickup 无法解析的装货时间', () => {
+  it('兜底常量锁定为一周（168 小时）', () => {
+    expect(PICKUP_UNKNOWN_HOURS).toBe(24 * 7);
+    expect(PICKUP_UNKNOWN_HOURS).toBe(168);
+  });
+
+  it('任意无法解析的标签都返回同一兜底值，并与当前时刻无关', () => {
+    for (const pickup of ['', '待定', '下周一 08:00', '今天', '明天上午']) {
+      expect(hoursUntilPickup(pickup)).toBe(PICKUP_UNKNOWN_HOURS);
+    }
+  });
+
+  it('兜底值落在最远档之外 → 时间分取 TIME_SCORE_FALLBACK', () => {
+    expect(PICKUP_UNKNOWN_HOURS).toBeGreaterThan(Math.max(...TIME_SCORE.map(t => t.hours)));
+    expect(scoreTime(mk('unknown', { pickup: '时间待定' }))).toBe(TIME_SCORE_FALLBACK);
   });
 });
 
