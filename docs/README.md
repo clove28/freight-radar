@@ -38,6 +38,6 @@
 
 ## 仓库外相关文档（不算仓库证据）
 
-- 外层工作区 `D:\字研班\货车\AGENTS.md`：DSH 定时任务、headless 权限、看门狗运维坑。
-- `D:\字研班\货车\货运雷达-每日优化清单.md`：每日小步优化的执行日志。
-- `D:\字研班\货车\货运雷达-借鉴与完善建议.md`：竞品调研原始笔记（已迁入 `research/competitive-2026-10.md` 并补采纳决策）。
+- 外层工作区 `D:\字研班\webcoding project\货车\AGENTS.md`：DSH 定时任务、headless 权限、看门狗运维坑。
+- `D:\字研班\webcoding project\货车\货运雷达-每日优化清单.md`：每日小步优化的执行日志。
+- `D:\字研班\webcoding project\货车\货运雷达-借鉴与完善建议.md`：竞品调研原始笔记（已迁入 `research/competitive-2026-10.md` 并补采纳决策）。
