@@ -13,5 +13,8 @@ export const fmtMoney = (n: number): string => `¥${fmtNum(n)}`;
 /** 每公里收益：¥3.83/km */
 export const fmtPerKm = (n: number): string => `¥${fmtNum(n)}/km`;
 
+/** 比率转百分比：0.5 → 50%（四舍五入到整数，仅展示，不参与业务计算） */
+export const fmtPct = (ratio: number): string => `${Math.round(ratio * 100)}%`;
+
 /** 当前城市的高亮名（无逻辑，仅展示） */
 export const city = (name: string): string => name;

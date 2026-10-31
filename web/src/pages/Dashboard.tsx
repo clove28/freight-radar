@@ -14,7 +14,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
 import type { DashboardView, HistoryInsights, StatsView } from '../api/types';
 import { Loading, ErrorState, ScoreRing } from '../components/ui';
-import { fmtMoney, fmtNum, fmtPerKm } from '../utils/format';
+import { fmtMoney, fmtNum, fmtPct, fmtPerKm } from '../utils/format';
 
 type State = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; data: DashboardView };
 
@@ -277,12 +277,12 @@ export default function Dashboard() {
               </div>
               <div>
                 <div style={{ fontSize: 11, color: '#8a8a90' }}>完成率</div>
-                <div style={{ fontSize: 18, fontWeight: 800 }}>{Math.round(history.completionRate * 100)}%</div>
+                <div style={{ fontSize: 18, fontWeight: 800 }}>{fmtPct(history.completionRate)}</div>
               </div>
               <div>
                 <div style={{ fontSize: 11, color: '#8a8a90' }}>超损率（有对比的单）</div>
                 <div style={{ fontSize: 18, fontWeight: 800, color: history.lossOverRate > 0.3 ? '#dc2626' : '#16a34a' }}>
-                  {Math.round(history.lossOverRate * 100)}%
+                  {fmtPct(history.lossOverRate)}
                 </div>
               </div>
             </div>

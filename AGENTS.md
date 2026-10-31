@@ -13,7 +13,7 @@ TS strict + Express + `node:sqlite` + React 18/Vite + Vitest；LLM = DeepSeek（
 ```bash
 npm run dev                 # 内存 Mock，:3000
 PERSIST=sqlite npm run dev  # 持久化（PowerShell: $env:PERSIST='sqlite'; npm run dev）
-npm test                    # vitest（25 个 *.test.ts）
+npm test                    # vitest（26 个 *.test.ts）
 npm run test:sqlite         # node:test，独立于 npm test
 npx tsc --noEmit            # 类型检查
 npm run build               # 后端构建

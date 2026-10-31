@@ -32,7 +32,7 @@
 
 - **语言**：TypeScript（严格模式，类型安全）
 - **后端**：Node.js + Express（纯业务逻辑，无 ORM 依赖）
-- **测试**：Vitest（`npm test` 25 个测试文件 / 287 个用例，覆盖成本计算/评分/过滤/AI 编排/API；
+- **测试**：Vitest（`npm test` 26 个测试文件 / 294 个用例，覆盖成本计算/评分/过滤/AI 编排/API；
   数字以 `npm test` 实际输出为准）
 - **运行**：tsx（开发热重载）；`npm run build` 可产出纯 JS
 
@@ -287,6 +287,7 @@ npm test
 | `tests/p15.test.ts` | HTML 报表、分页切片逻辑 |
 | `tests/p16.test.ts` | 货主信用排序 |
 | `tests/docs.test.ts` | README 测试清单与 `tests/` 目录一致性（防文档漂移） |
+| `tests/format.test.ts` | 前端展示格式化：千分位/金额/每公里/百分比（纯展示契约，不参与业务计算） |
 | `tests/rate-limit.test.ts` | 演示环境成本闸门：单 IP 每分钟上限、全站每日上限、跨天重置、参数收敛 |
 | `tests/sqlite.integration.mjs` | SQLite 能力集成测试（`npm run test:sqlite`，Node 原生 runner） |
 

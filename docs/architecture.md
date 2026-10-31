@@ -48,7 +48,7 @@ src/server/   HTTP 层
   rateLimit.ts    /api/assistant 成本闸门（按 IP / 全站日限额，命中回退规则引擎）
   pushHub.ts      WebSocket 推送；routeService.ts 路线环境服务
 web/          React 18 移动端（前端唯一网络出口：web/src/api/client.ts）
-tests/        25 个 *.test.ts（vitest）+ sqlite.integration.mjs（node:test）
+tests/        26 个 *.test.ts（vitest）+ sqlite.integration.mjs（node:test）
 examples/     mock-cargo-api.mjs（CARGO_SOURCE=api 演示）
 deploy/       阿里云 / 局域网部署、nginx、免责声明
 ```
