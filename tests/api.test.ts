@@ -4,12 +4,17 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/server/app.js';
+import { createMockRepositories, MockBookRepository } from '../src/data/mock.js';
 import type { Express } from 'express';
 import type { DashboardData, Recommendation, ScoredCargo, Vehicle } from '../src/core/types.js';
 
 // 用原生 fetch 走真实 HTTP 栈（Node 18+ 自带）
 let server: ReturnType<Express['listen']> | null = null;
 let base = '';
+
+/** 固定账本夹具：一单在今天（必属本月/今日），一单在 40 天前（必属更早月份）。 */
+const DAY_MS = 86_400_000;
+const THIS_MONTH_NET = 8600 - 2450 - 1100 - 150;
 
 /** fetch JSON 的类型化辅助（测试用，运行时零开销） */
 async function getJson<T>(url: string): Promise<{ status: number; body: T }> {
@@ -19,7 +24,22 @@ async function getJson<T>(url: string): Promise<{ status: number; body: T }> {
 
 function start(): Promise<string> {
   return new Promise(resolve => {
-    const app = createApp();
+    // 不能用默认种子账本：它只有「2–26 天前」的 7 单，每月 1–2 号会全部落到上月，
+    // 让「本月单量 > 0」的断言变成按月复发的假红。这里注入固定账本，聚合结果与日历无关。
+    const repos = createMockRepositories();
+    const now = Date.now();
+    repos.book = new MockBookRepository([
+      {
+        id: 'B_THIS_MONTH', ts: now, from: '临沂', to: '临汾',
+        fee: 8600, fuel: 2450, toll: 1100, other: 150, greenSave: 620, note: '固定本月账目',
+      },
+      {
+        id: 'B_OLDER_MONTH', ts: now - 40 * DAY_MS, from: '临沂', to: '临汾',
+        fee: 1000, fuel: 500, toll: 100, other: 50, greenSave: 0, note: '40 天前，必不在本月',
+      },
+    ]);
+    // 显式传空 env：避免本机 .env 的 PERSIST / LLM key 影响集成测试
+    const app = createApp(undefined, {}, repos);
     server = app.listen(0, () => {
       const addr = server!.address();
       const port = typeof addr === 'object' && addr ? addr.port : 3000;
@@ -51,7 +71,11 @@ describe('货运雷达 API', () => {
     expect(body.vehicle).toBeDefined();
     expect(body.currentCity).toBe('临沂');
     expect(body.topLoads.length).toBe(3);
-    expect(body.monthOrders).toBeGreaterThan(0);
+    // 固定账本：本月只算今天那一单，40 天前那单必须被排除
+    expect(body.monthOrders).toBe(1);
+    expect(body.monthIncome).toBe(THIS_MONTH_NET);
+    expect(body.todayIncome).toBe(THIS_MONTH_NET);
+    expect(body.monthKm).toBeGreaterThan(0);
     // 每单都有成本与评分
     for (const t of body.topLoads) {
       expect(t.cost).toBeDefined();
