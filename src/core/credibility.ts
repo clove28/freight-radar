@@ -14,6 +14,7 @@
  * 本模块只做"聚合计算"，不负责存储，不依赖任何数据源实现（与 cost/scoring 同原则）。
  */
 import { CREDIBILITY_WEIGHTS, CREDIBILITY_HIGH, CREDIBILITY_MID, RECENCY_FULL_HOURS, RECENCY_PENALTY_PER_DAY, RECENCY_PENALTY_MAX } from './constants.js';
+import { roundTo } from './round.js';
 import type { Credit } from './credit.js';
 import type { PriceFlag } from './order.js';
 
@@ -58,7 +59,7 @@ export interface CredibilityResult {
 export function cargoCompleteness(present: boolean[]): number {
   if (!present.length) return 0;
   const filled = present.filter(Boolean).length;
-  return Math.round((filled / present.length) * 1000) / 1000;
+  return roundTo(filled / present.length, 3);
 }
 
 /** 价格合理性得分（15 分制）：正常 15 · 偏低 8 · 偏高 5 */

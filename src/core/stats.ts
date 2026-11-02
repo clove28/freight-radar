@@ -9,6 +9,7 @@
  * 纯函数，输入原始数据输出统计结果；不依赖任何框架。
  */
 import type { BookEntry } from './types.js';
+import { round2 } from './round.js';
 
 /** 月度收益点 */
 export interface MonthPoint {
@@ -51,8 +52,6 @@ export interface StatsView {
   /** 本月成本合计（油+过路+其他，P13） */
   monthCost: number;
 }
-
-const round2 = (n: number): number => Math.round(n * 100) / 100;
 
 /** 账本单的净收益 */
 export function bookIncome(b: BookEntry): number {

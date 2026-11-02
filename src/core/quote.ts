@@ -10,6 +10,7 @@
 import type { CargoClass } from './types.js';
 import type { PriceFlag } from './order.js';
 import { PRICE_FLAG_HIGH_RATIO, PRICE_FLAG_LOW_RATIO } from './constants.js';
+import { roundTo } from './round.js';
 
 /** 行情区间（元/公里） */
 export interface QuoteRange {
@@ -45,8 +46,8 @@ export function quoteFor(cls: CargoClass, km: number): QuoteRange {
   const base = CLASS_BASE[cls] ?? CLASS_BASE.其他;
   const adj = kmAdjust(km);
   // 先各算一次，返回值与 note 共用同一份四舍五入结果，避免两处各算一遍后走样
-  const low = Math.round(base.low * adj * 10) / 10;
-  const high = Math.round(base.high * adj * 10) / 10;
+  const low = roundTo(base.low * adj, 1);
+  const high = roundTo(base.high * adj, 1);
   return {
     low,
     high,

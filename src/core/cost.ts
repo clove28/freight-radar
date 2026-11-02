@@ -17,8 +17,7 @@
 import type { Cargo, CostEstimate, Vehicle } from './types.js';
 import { EMPTY_KM_DEFAULT_RATIO } from './constants.js';
 import { fuelFactor, tollFactor, type RouteStrategy } from './routeStrategy.js';
-
-const round2 = (n: number): number => Math.round(n * 100) / 100;
+import { round2 } from './round.js';
 
 /** 成本计算选项：可注入真实空驶里程 / 路线策略 / 天气系数（P3+P4） */
 export interface CostOptions {

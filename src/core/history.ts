@@ -15,6 +15,7 @@ import type { Order } from './order.js';
 import type { Cargo, Vehicle } from './types.js';
 import { calcCost } from './cost.js';
 import type { CostOptions } from './cost.js';
+import { round2 } from './round.js';
 
 /** 历史画像（P3） */
 export interface HistoryInsights {
@@ -74,7 +75,7 @@ export function buildHistoryInsights(
     totalNetIncome += cost.netIncome;
   }
   const totalKm = finished.reduce((s, o) => s + o.km, 0);
-  const avgPerKm = totalKm > 0 ? Math.round((totalNetIncome / totalKm) * 100) / 100 : 0;
+  const avgPerKm = totalKm > 0 ? round2(totalNetIncome / totalKm) : 0;
 
   return {
     topRoutes,
@@ -82,6 +83,6 @@ export function buildHistoryInsights(
     completionRate,
     lossOverRate,
     finishedCount: finished.length,
-    totalNetIncome: Math.round(totalNetIncome * 100) / 100,
+    totalNetIncome: round2(totalNetIncome),
   };
 }
