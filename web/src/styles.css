@@ -601,6 +601,42 @@ select.inp { appearance: none; }
 .cat.on { border-color: var(--brand); color: var(--brand); background: #fff8f2; font-weight: 700; }
 .inp.place { max-width: 96px; }
 
+/* ---------- 记一单：四段分组 + 净收益结果卡 ---------- */
+.grp { margin-top: 20px; }
+.grp-hd {
+  font-size: var(--fs-small);
+  color: var(--ink-3);
+  margin-bottom: 8px;
+  padding-top: 2px;
+}
+.req { color: var(--red); font-style: normal; margin-left: 2px; }
+.field.err .inp { border-color: var(--red); }
+
+.net-card {
+  margin: 20px 0 4px;
+  padding: 16px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.net-label { font-size: var(--fs-small); color: var(--ink-3); }
+.net-num {
+  font-size: 36px;
+  font-weight: 800;
+  letter-spacing: -0.5px;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+  margin: 2px 0 4px;
+}
+.net-num.neg { color: var(--red); }
+.net-sub { font-size: var(--fs-small); color: var(--ink-3); }
+.net-sug { font-size: var(--fs-body); font-weight: 700; margin-top: 8px; }
+.net-sug.good { color: var(--green); }
+.net-sug.ok { color: var(--amber); }
+.net-sug.bad { color: var(--red); }
+
+.missing { font-size: var(--fs-small); color: var(--amber); margin-bottom: 2px; }
+
 /* ---------- 旧页面兼容 ---------- */
 .topbar {
   position: sticky;
