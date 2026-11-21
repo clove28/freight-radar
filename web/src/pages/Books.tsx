@@ -29,6 +29,17 @@ import {
 } from '../lib/analysis';
 import { filterMonth, realProfit } from '../lib/lifeView';
 import { fmtNum, fmtPct } from '../utils/format';
+import Icon, { type IconName } from '../components/Icon';
+
+/** 货类 → 线性图标（只做视觉，不参与判断） */
+function clsIcon(cls: string): IconName {
+  if (cls === '绿通果蔬') return 'leaf';
+  if (cls === '饲料' || cls === '粮食') return 'basket';
+  if (cls === '建材') return 'truck';
+  if (cls === '家电') return 'phone';
+  if (cls === '化工') return 'wrench';
+  return 'other';
+}
 
 type Scope = 'month' | 'all';
 
@@ -115,6 +126,7 @@ export default function Books() {
 
   const { cs, diag, routes, backhaul, wait, green } = analysis;
   const trendMax = Math.max(...trend.map(t => Math.abs(t.net)), 1);
+  const maxClsAbs = Math.max(...summary.classes.map(c => Math.abs(c.net)), 1);
 
   /** 真实盈亏：货运净收益 − 生活支出（生活账按同一时间范围取） */
   const lifeScoped = useMemo(() => (scope === 'month' ? filterMonth(life) : life), [life, scope]);
@@ -182,29 +194,57 @@ export default function Books() {
       </header>
 
       {/* ---------- ① 经营总览 ---------- */}
-      <section className="hero">
-        <div className="hero-label">{cls === null ? '货运净收益' : `${cls} 货运净收益`}</div>
+      <section className="panel" style={{ marginTop: 12 }}>
+        <div className="panel-hd">
+          <div className="panel-t">
+            <span className="ico sm">
+              <Icon name="gauge" size={16} />
+            </span>
+            {cls === null ? '经营总览' : `${cls} 总览`}
+          </div>
+          <span className="panel-n">
+            {scope === 'month' ? '本月' : '全部'} · {shown.count} 单
+          </span>
+        </div>
+
+        <div className="hero-label">货运净收益</div>
         <div className={`hero-num ${shown.net < 0 ? 'neg' : ''}`}>{money(shown.net, true)}</div>
         <div className="hero-sub">
           {shown.count} 单
           {shown.km > 0 ? ` · ${shown.km} km` : ' · 里程未填'}
+          {shown.km > 0 ? ` · 每公里 ${moneyPerKm(shown.perKm)}` : ''}
         </div>
-      </section>
 
-      <div className="profit">
-        <div className="profit-row">
-          <span>货运净收益</span>
-          <b className={rp.freight < 0 ? 'neg' : ''}>{money(rp.freight, true)}</b>
+        <div className="flow">
+          <div className="flow-box">
+            <div className="flow-l">路上生活</div>
+            <div className="flow-v neg">−{money(rp.life)}</div>
+          </div>
+          <div className="flow-box hl">
+            <div className="flow-l">真实到手</div>
+            <div className={`flow-v ${rp.real < 0 ? 'neg' : ''}`}>{money(rp.real, true)}</div>
+          </div>
         </div>
-        <div className="profit-row">
-          <span>路上生活（{lifeScoped.length} 笔）</span>
-          <b className="neg">−{money(rp.life)}</b>
-        </div>
-        <div className="profit-row total">
-          <span>真实到手</span>
-          <b className={rp.real < 0 ? 'neg' : 'pos'}>{money(rp.real, true)}</b>
-        </div>
-      </div>
+        {rp.freight > 0 && (
+          <>
+            <div className="ratio-bar">
+              <span
+                className="ratio-seg b"
+                style={{ width: `${Math.max(1, (rp.life / rp.freight) * 100)}%` }}
+                title={`生活 ${money(rp.life)}`}
+              />
+              <span
+                className="ratio-seg c"
+                style={{ width: `${Math.max(1, (rp.real / rp.freight) * 100)}%` }}
+                title={`到手 ${money(rp.real)}`}
+              />
+            </div>
+            <div className="hero-sub" style={{ fontSize: 12, color: 'var(--ink-3)', marginTop: 6 }}>
+              货运净收益里，{(rp.lifeOfFreight * 100).toFixed(0)}% 花在路上生活，其余是到手
+            </div>
+          </>
+        )}
+      </section>
 
       <div className="facts">
         <div className="fact">
@@ -247,6 +287,9 @@ export default function Books() {
       {cs.total > 0 && (
         <details className="fold" open>
           <summary>
+            <span className="ico sm gray">
+              <Icon name="wrench" size={15} />
+            </span>
             钱花在哪
             <span className="fold-n">
               成本 {money(cs.total)} / 运费 {money(cs.fee)}
@@ -280,6 +323,9 @@ export default function Books() {
       {fuelStats.length > 0 && (
         <details className="fold">
           <summary>
+            <span className="ico sm gray">
+              <Icon name="fuel" size={15} />
+            </span>
             燃料
             <span className="fold-n">折成元/公里才比得了</span>
           </summary>
@@ -301,6 +347,9 @@ export default function Books() {
 
       <details className="fold">
         <summary>
+          <span className="ico sm gray">
+            <Icon name="calendar" size={15} />
+          </span>
           近 6 个月
           <span className="fold-n">不受上方筛选影响</span>
         </summary>
@@ -328,32 +377,48 @@ export default function Books() {
       {summary.classes.length > 0 && (
         <details className="fold">
           <summary>
+            <span className="ico sm gray">
+              <Icon name="list" size={15} />
+            </span>
             按货类排名
             <span className="fold-n">点一行可筛选</span>
           </summary>
           <div className="fold-bd">
-            {summary.classes.map(c => (
-              <button
-                key={c.cls}
-                className={`row row-btn ${cls === c.cls ? 'on' : ''}`}
-                onClick={() => setCls(cls === c.cls ? null : c.cls)}
-              >
-                <div className="row-l">
-                  <div className="row-t">{c.cls}</div>
-                  <div className="row-s">
-                    {c.count} 单{c.km > 0 ? ` · ${c.km} km · 每公里 ${moneyPerKm(c.net / c.km)}` : ''} · 单均{' '}
-                    {money(c.avgNet, true)}
+            {summary.classes.map(c => {
+              const w = Math.max(2, (Math.abs(c.net) / maxClsAbs) * 100);
+              return (
+                <button
+                  key={c.cls}
+                  className={`cbar ${cls === c.cls ? 'on' : ''}`}
+                  onClick={() => setCls(cls === c.cls ? null : c.cls)}
+                >
+                  <span className="ico sm gray">
+                    <Icon name={clsIcon(c.cls)} size={15} />
+                  </span>
+                  <div className="cbar-main">
+                    <div className="cbar-nm">
+                      {c.cls}{' '}
+                      <small style={{ color: 'var(--ink-3)', fontWeight: 400 }}>
+                        {c.count} 单 · 单均 {money(c.avgNet, true)}
+                      </small>
+                    </div>
+                    <div className="cbar-track">
+                      <span className="cbar-fill" style={{ width: `${w}%` }} />
+                    </div>
                   </div>
-                </div>
-                <div className={`row-n ${c.net < 0 ? 'neg' : 'pos'}`}>{money(c.net, true)}</div>
-              </button>
-            ))}
+                  <span className={`cbar-v ${c.net < 0 ? 'neg' : 'pos'}`}>{money(c.net, true)}</span>
+                </button>
+              );
+            })}
           </div>
         </details>
       )}
 
       <details className="fold">
         <summary>
+          <span className="ico sm gray">
+            <Icon name="route" size={15} />
+          </span>
           回程带货值不值
           <span className="fold-n">{backhaul.known} 单认得出回程</span>
         </summary>
@@ -402,6 +467,9 @@ export default function Books() {
       {routes.length > 0 && (
         <details className="fold">
           <summary>
+            <span className="ico sm gray">
+              <Icon name="route" size={15} />
+            </span>
             跑哪条线更赚
             <span className="fold-n">{routes.length} 条线</span>
           </summary>
@@ -410,6 +478,11 @@ export default function Books() {
               <div className="row" key={r.route}>
                 <div className="row-l">
                   <div className="row-t">{r.route}</div>
+                  <div className="rline">
+                    <span className="dot-s" />
+                    <span className="ln" />
+                    <span className="dot-s" />
+                  </div>
                   <div className="row-s">
                     {r.count} 单 · 单均 {money(r.perTrip, true)}
                     {r.km > 0 ? ` · 每公里 ${moneyPerKm(r.net / r.km)}` : ''}
@@ -425,6 +498,9 @@ export default function Books() {
       {diag.insights.length > 0 && (
         <details className="fold">
           <summary>
+            <span className="ico sm gray">
+              <Icon name="bulb" size={15} />
+            </span>
             经营诊断
             <span className="fold-n">{diag.insights.length} 条</span>
           </summary>

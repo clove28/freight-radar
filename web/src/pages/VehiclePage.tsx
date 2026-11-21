@@ -21,9 +21,11 @@ import {
   FUEL_DEFAULTS,
   TRUCK_LENGTHS,
   fixedPerKmFrom,
+  fuelLabel,
   money,
   moneyPerKm,
 } from '../lib/costModel';
+import Icon from '../components/Icon';
 
 const EMPTY_PREFS: DriverPrefs = { minPerKm: null, minNetIncome: null, maxKm: null, preferredStrategy: null };
 
@@ -228,8 +230,35 @@ export default function VehiclePage() {
         <div className="hd-s">{v.plate} · 所有账都按这台车算</div>
       </header>
 
+      {/* 车辆档案卡：有辨识度的信息区（只读展示，值仍来自下方输入） */}
+      <section className="veh">
+        <div className="veh-top">
+          <span className="veh-ico">
+            <Icon name="truck" size={24} />
+          </span>
+          <div>
+            <div className="veh-t">{v.truck}</div>
+            <div className="veh-s">
+              {v.plate} · 当前 {v.currentCity}
+            </div>
+          </div>
+        </div>
+        <div className="veh-chips">
+          <span className="veh-chip">{len} 米</span>
+          <span className="veh-chip">{v.axis ?? 6} 轴</span>
+          <span className="veh-chip">{fuelLabel(v.fuelType)}</span>
+          <span className="veh-chip">核定 {v.maxLoad} 吨</span>
+          {v.homeCities.length > 0 && <span className="veh-chip">常回 {v.homeCities.join('、')}</span>}
+        </div>
+      </section>
+
       <section className="grp">
-        <div className="grp-hd">车（4 项）</div>
+        <div className="grp-hd">
+          <span className="ico sm">
+            <Icon name="truck" size={16} />
+          </span>
+          车（4 项）
+        </div>
 
         <div className="field">
           <label>车长</label>
@@ -279,7 +308,12 @@ export default function VehiclePage() {
       </section>
 
       <section className="grp">
-        <div className="grp-hd">钱（4 项）</div>
+        <div className="grp-hd">
+          <span className="ico sm">
+            <Icon name="wallet" size={16} />
+          </span>
+          钱（4 项）
+        </div>
 
         <div className="field">
           <label>月供</label>
@@ -360,7 +394,9 @@ export default function VehiclePage() {
           <div className="fc-eq">÷ 一年行驶 {v.annualKm ?? 0} 万公里</div>
         </div>
         <div className="fc-num">{moneyPerKm(fixedPerKm)}</div>
-        <div className="fc-sub">这钱不出发也在烧：每公里还没挣钱，固定成本已经先欠下了。</div>
+        <div className="fc-sub">
+          这钱不出发也在烧：跑 1000 公里，先欠固定成本 {money(fixedPerKm * 1000)}。
+        </div>
       </section>
 
       <button className="btn-p btn-lg" onClick={save} disabled={saving}>

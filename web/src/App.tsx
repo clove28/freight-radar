@@ -6,6 +6,7 @@
  * 但路由保留，历史链接与详情页不失效。
  */
 import { NavLink, Route, Routes } from 'react-router-dom';
+import Icon, { type IconName } from './components/Icon';
 import Home from './pages/Home';
 import Record from './pages/Record';
 import Life from './pages/Life';
@@ -20,11 +21,11 @@ import Credits from './pages/Credits';
 import PostCargo from './pages/PostCargo';
 import Login from './pages/Login';
 
-const NAV = [
-  { to: '/', label: '首页', end: true },
-  { to: '/books', label: '账本', end: false },
-  { to: '/life', label: '生活', end: false },
-  { to: '/me', label: '我的', end: false },
+const NAV: Array<{ to: string; label: string; end: boolean; icon: IconName }> = [
+  { to: '/', label: '首页', end: true, icon: 'home' },
+  { to: '/books', label: '账本', end: false, icon: 'book' },
+  { to: '/life', label: '生活', end: false, icon: 'wallet' },
+  { to: '/me', label: '我的', end: false, icon: 'truck' },
 ];
 
 export default function App() {
@@ -55,6 +56,7 @@ export default function App() {
             end={n.end}
             className={({ isActive }) => `nav-item ${isActive ? 'on' : ''}`}
           >
+            <Icon name={n.icon} />
             {n.label}
           </NavLink>
         ))}

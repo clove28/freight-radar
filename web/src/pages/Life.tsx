@@ -18,6 +18,35 @@ import { fmtNum, fmtPct } from '../utils/format';
 import { money } from '../lib/costModel';
 import { netOf } from '../lib/booksView';
 import { filterMonth, filterToday, isSameMonth, summarizeLife } from '../lib/lifeView';
+import Icon, { type IconName } from '../components/Icon';
+
+/** 生活分类 → 线性图标（只做视觉） */
+function catIcon(c: string): IconName {
+  switch (c) {
+    case '住宿':
+      return 'bed';
+    case '餐饮':
+      return 'food';
+    case '买菜做饭':
+      return 'basket';
+    case '水果零食':
+      return 'fruit';
+    case '烟':
+      return 'smoke';
+    case '药':
+      return 'pill';
+    case '通讯':
+      return 'phone';
+    case '洗车停车':
+      return 'parking';
+    case '维修':
+      return 'repair';
+    case '罚款':
+      return 'fine';
+    default:
+      return 'other';
+  }
+}
 
 function timeLabel(ts: number): string {
   const d = new Date(ts);
@@ -74,6 +103,7 @@ export default function Life() {
   );
 
   const canSave = Number(amount) > 0 && category !== '' && !saving;
+  const maxCat = Math.max(...summary.byCategory.map(c => c.amount), 1);
 
   const save = async () => {
     if (!canSave) return;
@@ -118,7 +148,12 @@ export default function Life() {
 
       {/* ---------- ① 录入 ---------- */}
       <section className="quick">
-        <div className="quick-hd">记一笔</div>
+        <div className="quick-hd">
+          <span className="ico sm">
+            <Icon name="wallet" size={16} />
+          </span>
+          记一笔
+        </div>
         <div className="quick-amount">
           <span className="quick-yen">¥</span>
           <input
@@ -129,9 +164,10 @@ export default function Life() {
             onChange={e => setAmount(e.target.value)}
           />
         </div>
-        <div className="cats">
+        <div className="cgrid">
           {LIFE_CATEGORIES.map(c => (
-            <button key={c} className={`cat ${category === c ? 'on' : ''}`} onClick={() => setCategory(c)}>
+            <button key={c} className={`citem ${category === c ? 'on' : ''}`} onClick={() => setCategory(c)}>
+              <Icon name={catIcon(c)} size={20} />
               {c}
             </button>
           ))}
@@ -160,9 +196,17 @@ export default function Life() {
       </section>
 
       {/* ---------- ② 统计 ---------- */}
-      <section className="grp">
-        <div className="grp-hd">统计</div>
-        <div className="facts">
+      <section className="panel">
+        <div className="panel-hd">
+          <div className="panel-t">
+            <span className="ico sm">
+              <Icon name="gauge" size={16} />
+            </span>
+            统计
+          </div>
+          <span className="panel-n">本月 {month.length} 笔</span>
+        </div>
+        <div className="facts" style={{ marginTop: 0 }}>
           <div className="fact">
             <div className="fact-l">今日</div>
             <div className="fact-v">{money(summary.today)}</div>
@@ -176,48 +220,81 @@ export default function Life() {
             <div className="fact-v">{money(summary.dailyAvg)}</div>
           </div>
         </div>
-        <div className="profit" style={{ marginTop: 12 }}>
-          <div className="profit-row">
-            <span>本月货运净收益</span>
-            <b className={monthFreight < 0 ? 'neg' : ''}>{money(monthFreight, true)}</b>
+        <div className="flow">
+          <div className="flow-box">
+            <div className="flow-l">本月货运净收益</div>
+            <div className={`flow-v ${monthFreight < 0 ? 'neg' : ''}`}>{money(monthFreight, true)}</div>
           </div>
-          <div className="profit-row">
-            <span>本月生活支出</span>
-            <b className="neg">−{money(monthLife)}</b>
+          <div className="flow-box hl">
+            <div className="flow-l">本月到手</div>
+            <div className={`flow-v ${monthFreight - monthLife < 0 ? 'neg' : ''}`}>
+              {money(monthFreight - monthLife, true)}
+            </div>
           </div>
-          <div className="profit-row total">
-            <span>本月到手</span>
-            <b className={monthFreight - monthLife < 0 ? 'neg' : 'pos'}>{money(monthFreight - monthLife, true)}</b>
+        </div>
+        {monthFreight > 0 && (
+          <div className="ratio-bar">
+            <span
+              className="ratio-seg b"
+              style={{ width: `${Math.max(1, (monthLife / monthFreight) * 100)}%` }}
+            />
+            <span
+              className="ratio-seg c"
+              style={{ width: `${Math.max(1, ((monthFreight - monthLife) / monthFreight) * 100)}%` }}
+            />
           </div>
+        )}
+        <div style={{ marginTop: 10, fontSize: 12, color: 'var(--ink-3)' }}>
+          货运 − 生活 = 到手；生活支出本月 {money(monthLife)}
         </div>
       </section>
 
       {/* ---------- ③ 哪类最花钱 ---------- */}
-      <section className="ana">
-        <div className="list-hd">
-          哪类最花钱<span className="list-n">共 {summary.count} 笔</span>
+      <section className="panel">
+        <div className="panel-hd">
+          <div className="panel-t">
+            <span className="ico sm gray">
+              <Icon name="list" size={16} />
+            </span>
+            哪类最花钱
+          </div>
+          <span className="panel-n">共 {summary.count} 笔</span>
         </div>
         {summary.byCategory.length === 0 ? (
           <div className="empty">还没有生活费记录</div>
         ) : (
           summary.byCategory.map(c => (
-            <div className="row" key={c.category}>
-              <div className="row-l">
-                <div className="row-t">{c.category}</div>
-                <div className="row-s">
-                  {c.count} 笔 · 占 {fmtPct(c.pct)}
+            <div className="cbar" key={c.category}>
+              <span className="ico sm gray">
+                <Icon name={catIcon(c.category)} size={15} />
+              </span>
+              <div className="cbar-main">
+                <div className="cbar-nm">
+                  {c.category}{' '}
+                  <small style={{ color: 'var(--ink-3)', fontWeight: 400 }}>
+                    {c.count} 笔 · 占 {fmtPct(c.pct)}
+                  </small>
+                </div>
+                <div className="cbar-track">
+                  <span className="cbar-fill" style={{ width: `${Math.max(2, (c.amount / maxCat) * 100)}%` }} />
                 </div>
               </div>
-              <div className="row-n">{money(c.amount)}</div>
+              <span className="cbar-v">{money(c.amount)}</span>
             </div>
           ))
         )}
       </section>
 
       {/* ---------- ④ 今天逐笔 ---------- */}
-      <section className="ana">
-        <div className="list-hd">
-          今天<span className="list-n">本月 ¥{fmtNum(monthLife)}</span>
+      <section className="panel">
+        <div className="panel-hd">
+          <div className="panel-t">
+            <span className="ico sm gray">
+              <Icon name="clock" size={16} />
+            </span>
+            今天
+          </div>
+          <span className="panel-n">本月 ¥{fmtNum(monthLife)}</span>
         </div>
         {life === null ? (
           <div className="empty">读取中…</div>
@@ -226,7 +303,10 @@ export default function Life() {
         ) : (
           today.map(e => (
             <div className="row" key={e.id}>
-              <div className="row-l">
+              <span className="ico sm gray">
+                <Icon name={catIcon(e.category)} size={15} />
+              </span>
+              <div className="row-l" style={{ marginLeft: 10 }}>
                 <div className="row-t">
                   {e.category}
                   {e.note ? ` · ${e.note}` : ''}

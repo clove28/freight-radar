@@ -31,6 +31,7 @@ import {
   type BackhaulMode,
   type CargoClass,
 } from '../lib/costModel';
+import Icon from '../components/Icon';
 
 function num(s: string): number {
   const n = Number(s);
@@ -152,7 +153,12 @@ export default function Record() {
 
       {/* ---------- 一、行程 ---------- */}
       <section className="grp">
-        <div className="grp-hd">行程</div>
+        <div className="grp-hd">
+          <span className="ico sm">
+            <Icon name="route" size={16} />
+          </span>
+          行程
+        </div>
         <div className={`field ${touched && !from.trim() ? 'err' : ''}`}>
           <label>
             起点
@@ -203,7 +209,12 @@ export default function Record() {
 
       {/* ---------- 二、收入 ---------- */}
       <section className="grp">
-        <div className="grp-hd">收入</div>
+        <div className="grp-hd">
+          <span className="ico sm">
+            <Icon name="wallet" size={16} />
+          </span>
+          收入
+        </div>
         <div className={`field ${touched && !(num(fee) > 0) ? 'err' : ''}`}>
           <label>
             运费
@@ -255,7 +266,12 @@ export default function Record() {
 
       {/* ---------- 四、回程 ---------- */}
       <section className="grp">
-        <div className="grp-hd">回程</div>
+        <div className="grp-hd">
+          <span className="ico sm">
+            <Icon name="route" size={16} />
+          </span>
+          回程
+        </div>
         <div className="field">
           <label>空放 / 带货</label>
           <div className="seg">
@@ -283,7 +299,12 @@ export default function Record() {
 
       {/* ---------- 五、额外成本 ---------- */}
       <section className="grp">
-        <div className="grp-hd">额外成本</div>
+        <div className="grp-hd">
+          <span className="ico sm">
+            <Icon name="wrench" size={16} />
+          </span>
+          额外成本
+        </div>
         <div className="field">
           <label>{fuelLabel(vehicle?.fuelType)}单价</label>
           <div className="inp-row">

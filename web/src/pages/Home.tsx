@@ -1,31 +1,31 @@
 /**
- * 首页 —— 只回答一个问题：这个月我到底拿到手多少
+ * 首页 —— 司机经营仪表盘（P2.1 视觉升级）
  *
- * 阶段 3（页面 1）改造：
- *   1. 主视觉只留「本月到手」，40px；货运/生活/环比作为辅助信息，不再抢大数字；
- *   2. 诊断区收进一张「经营诊断」卡（2 条），不再散落在页面上；
- *   3. 去掉「平均每公里」——它和账本的每公里是两个口径（首页原来用城市粗估单程、
- *      账本用账目真实往返里程），统一到账本口径后首页不再展示第二个来源；
- *   4. 不再调用 /api/dashboard（首页只需要车辆信息 + 本月单数，本地就能算准），
- *      减少后端与前端两套口径的分叉。
+ * 视觉结构：
+ *   主视觉卡（白卡 + 左橙条 + 44px 到手数字 + 环比胶囊）
+ *   → 三条仪表（固定成本/运费、生活/货运、每公里）
+ *   → 经营诊断（带线性图标的分析模块）
+ *   → 主按钮
+ *   → 最近 3 单（路线行 + 日期）
  *
- * 真实到手 = 货运净收益 − 路上生活支出（住宿/吃饭/烟/药……）。
+ * 业务逻辑与统计口径不变：真实到手 = 货运净收益 − 路上生活支出。
  */
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
 import type { BookEntry, LifeEntry, Vehicle } from '../api/types';
-import { money } from '../lib/costModel';
+import { money, moneyPerKm } from '../lib/costModel';
 import { filterThisMonth, netOf } from '../lib/booksView';
-import { diagnose } from '../lib/analysis';
+import { costStructure, diagnose } from '../lib/analysis';
 import { isSameMonth } from '../lib/lifeView';
+import { fmtPct } from '../utils/format';
+import Icon from '../components/Icon';
 
 function dayLabel(ts: number): string {
   const d = new Date(ts);
   return `${d.getMonth() + 1}/${d.getDate()}`;
 }
 
-/** 某个自然月的货运净收益（offset=0 本月，-1 上月） */
 function monthNet(list: BookEntry[], offset: number): number {
   const now = new Date();
   const start = new Date(now.getFullYear(), now.getMonth() + offset, 1).getTime();
@@ -33,7 +33,6 @@ function monthNet(list: BookEntry[], offset: number): number {
   return list.filter(b => b.ts >= start && b.ts < end).reduce((s, b) => s + netOf(b), 0);
 }
 
-/** 某个自然月的生活支出（offset=0 本月，-1 上月） */
 function monthLife(list: LifeEntry[], offset: number): number {
   const now = new Date();
   const start = new Date(now.getFullYear(), now.getMonth() + offset, 1).getTime();
@@ -63,14 +62,15 @@ export default function Home() {
       .catch(() => setLife([]));
   }, []);
 
-  const { thisFreight, thisLife, real, orders, delta, insights } = useMemo(() => {
+  const { thisFreight, thisLife, real, orders, delta, insights, cs, perKm } = useMemo(() => {
     const list = books ?? [];
     const mBooks = filterThisMonth(list);
     const freight = mBooks.reduce((s, b) => s + netOf(b), 0);
     const lifeThis = life.filter(e => isSameMonth(e.ts)).reduce((s, e) => s + e.amount, 0);
     const d = books && books.length ? freight - lifeThis - (monthNet(list, -1) - monthLife(life, -1)) : null;
+    const structure = costStructure(mBooks);
+    const kmSum = mBooks.reduce((s, b) => s + (b.km ?? 0), 0);
 
-    // 诊断：一条货运结构 + 一条生活开销（有就显示），最多 2 条
     const lines: string[] = [];
     const top = diagnose(mBooks).insights[0];
     if (top) lines.push(top);
@@ -85,8 +85,13 @@ export default function Home() {
       orders: mBooks.length,
       delta: d,
       insights: lines.slice(0, 2),
+      cs: structure,
+      perKm: kmSum > 0 ? freight / kmSum : 0,
     };
   }, [books, life]);
+
+  const fixedPct = cs.fee > 0 ? Math.min(1, cs.fixedOfFeePct) : 0;
+  const lifePct = thisFreight > 0 ? Math.min(1, thisLife / thisFreight) : 0;
 
   return (
     <div className="screen">
@@ -97,27 +102,62 @@ export default function Home() {
         </div>
       </header>
 
-      <section className="hero">
+      {/* ---------- 主视觉卡 ---------- */}
+      <section className="hero-card">
         <div className="hero-label">本月到手（已扣路上生活费）</div>
         <div className={`hero-num ${real < 0 ? 'neg' : ''}`}>{money(real, true)}</div>
         <div className="hero-sub">
           货运 {money(thisFreight, true)} − 生活 {money(thisLife)}
         </div>
-        <div className="hero-sub">
-          本月 {orders} 单
+        <div className="hero-sub" style={{ marginTop: 6, display: 'flex', alignItems: 'center', gap: 8 }}>
+          <span>本月 {orders} 单</span>
           {delta !== null && (
-            <span className={delta >= 0 ? 'pos' : 'neg'}>
-              {' '}
-              · 比上月{delta >= 0 ? '多' : '少'} {money(Math.abs(delta))}
+            <span className={`delta ${delta >= 0 ? 'up' : 'down'}`}>
+              <Icon name={delta >= 0 ? 'up' : 'down'} size={13} />
+              比上月{money(Math.abs(delta))}
             </span>
           )}
         </div>
+
+        <div className="kpi">
+          <div>
+            <div className="kpi-row">
+              <span>固定成本 / 运费</span>
+              <b>{cs.fee > 0 ? fmtPct(fixedPct) : '—'}</b>
+            </div>
+            <div className="ktrack">
+              <span className="kfill" style={{ width: `${Math.max(2, fixedPct * 100)}%` }} />
+            </div>
+          </div>
+          <div>
+            <div className="kpi-row">
+              <span>生活 / 货运</span>
+              <b>{thisFreight > 0 ? fmtPct(lifePct) : '—'}</b>
+            </div>
+            <div className="ktrack">
+              <span className="kfill gray" style={{ width: `${Math.max(2, lifePct * 100)}%` }} />
+            </div>
+          </div>
+          <div className="kpi-row">
+            <span>每公里净收益</span>
+            <b>{perKm !== 0 ? moneyPerKm(perKm) : '—'}</b>
+          </div>
+        </div>
       </section>
 
+      {/* ---------- 经营诊断 ---------- */}
       {insights.length > 0 && (
-        <section className="diag">
-          <div className="diag-hd">经营诊断</div>
-          <ul className="insights">
+        <section className="panel">
+          <div className="panel-hd">
+            <div className="panel-t">
+              <span className="ico sm">
+                <Icon name="bulb" size={16} />
+              </span>
+              经营诊断
+            </div>
+            <span className="panel-n">本月</span>
+          </div>
+          <ul className="insights" style={{ marginTop: 0 }}>
             {insights.map((t, i) => (
               <li key={i} className="insight">
                 {t}
@@ -131,10 +171,16 @@ export default function Home() {
         记一单
       </button>
 
-      <section className="list">
-        <div className="list-hd">
-          最近 3 单
-          <span className="list-n" onClick={() => navigate('/books')} role="button" tabIndex={0}>
+      {/* ---------- 最近 3 单 ---------- */}
+      <section className="panel">
+        <div className="panel-hd">
+          <div className="panel-t">
+            <span className="ico sm gray">
+              <Icon name="route" size={16} />
+            </span>
+            最近 3 单
+          </div>
+          <span className="panel-n" onClick={() => navigate('/books')} role="button" tabIndex={0}>
             看分析 ›
           </span>
         </div>
@@ -150,6 +196,11 @@ export default function Home() {
                 <div className="row-l">
                   <div className="row-t">
                     {b.from} → {b.to}
+                  </div>
+                  <div className="rline">
+                    <span className="dot-s" />
+                    <span className="ln" />
+                    <span className="dot-s" />
                   </div>
                   <div className="row-s">
                     {dayLabel(b.ts)}
