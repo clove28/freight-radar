@@ -637,6 +637,47 @@ select.inp { appearance: none; }
 
 .missing { font-size: var(--fs-small); color: var(--amber); margin-bottom: 2px; }
 
+/* ---------- 账本分层：分析折叠 ---------- */
+.fold-hd {
+  margin-top: 24px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  font-size: var(--fs-small);
+  color: var(--ink-3);
+  font-weight: 600;
+}
+.fold { border-bottom: 1px solid var(--line); }
+.fold > summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 12px 0;
+  font-size: var(--fs-body);
+  font-weight: 600;
+  color: var(--ink);
+  cursor: pointer;
+  list-style: none;
+}
+.fold > summary::-webkit-details-marker { display: none; }
+.fold > summary::after {
+  content: '›';
+  color: var(--ink-3);
+  font-size: 18px;
+  line-height: 1;
+  transform: rotate(90deg);
+  transition: transform 0.15s ease;
+}
+.fold[open] > summary::after { transform: rotate(-90deg); }
+.fold-n {
+  margin-left: auto;
+  font-size: var(--fs-small);
+  font-weight: 400;
+  color: var(--ink-3);
+  text-align: right;
+}
+.fold-bd { padding: 2px 0 12px; }
+
 /* ---------- 旧页面兼容 ---------- */
 .topbar {
   position: sticky;

@@ -1,17 +1,16 @@
 /**
- * 账本 —— 记录只是原料，这一页要回答：钱花在哪、在变好还是变差、该接什么
+ * 账本 —— 分层改造（阶段 3 · 页面 3）
  *
- * 结构（P-01 简约 + P-04 分析）：
- *   1. 一个大数字（净收益）+ 时间范围
- *   2. 一句话结论 + 2–3 条诊断（按影响排序）
- *   3. 钱花在哪：成本结构（油 / 路 / 固定 / 等待 / 杂项）
- *   4. 近 6 个月趋势（纯 CSS 柱状，不引图表库）
- *   5. 按货类：筛选 + 排行
- *   6. 回程带货值不值 + 白烧/省下的钱
- *   7. 跑哪条线更赚
- *   8. 明细（可删）
+ * 原问题：9 个区块堆在一页，单页 2400–3000px，汇总/分析/明细混在一起。
+ * 现在的三层：
+ *   ① 经营总览：货运净收益 + 真实盈亏（货运 − 生活 = 到手）+ 3 个关键指标 + 一句话结论
+ *   ② 经营分析：7 个折叠区块（钱花在哪默认展开，其余收起），分析能力一个不删
+ *   ③ 经营明细：默认最近 5 条，可「查看全部」
  *
- * 页面上只有一个主按钮（记一单），导出/打印是等宽小字。
+ * 口径保护：
+ *   - 所有聚合仍由 lib/booksView + lib/analysis + lib/lifeView 计算，本页只负责展示与折叠；
+ *   - 顶部明确写「本月账目 / 全部账目」，趋势固定近 6 个月并标注不受筛选影响；
+ *   - 不改任何计算公式，不改筛选语义。
  */
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -33,6 +32,9 @@ import { fmtNum, fmtPct } from '../utils/format';
 
 type Scope = 'month' | 'all';
 
+/** 明细默认显示条数 */
+const RECENT = 5;
+
 export default function Books() {
   const navigate = useNavigate();
   const [books, setBooks] = useState<BookEntry[] | null>(null);
@@ -41,6 +43,7 @@ export default function Books() {
   const [err, setErr] = useState<string | null>(null);
   const [scope, setScope] = useState<Scope>('all');
   const [cls, setCls] = useState<string | null>(null);
+  const [showAll, setShowAll] = useState(false);
   const [toast, setToast] = useState('');
 
   const flash = (msg: string) => {
@@ -93,7 +96,7 @@ export default function Books() {
   /** 趋势固定看近 6 个月（不受「本月/全部」影响，否则只有一根柱子） */
   const trend = useMemo(() => monthTrend(books ?? []), [books]);
 
-  // 筛某个货类时，数字跟着这个货类走
+  // 筛某个货类时，总览数字跟着这个货类走
   const shown = useMemo(
     () => (cls === null ? summary : summarize(filterByClass(scoped, cls))),
     [summary, scoped, cls],
@@ -157,13 +160,15 @@ export default function Books() {
     { key: 'misc', label: '杂项', value: cs.misc, pct: cs.miscPct },
   ].filter(s => s.value > 0);
 
+  const visibleRows = showAll ? rows : rows.slice(0, RECENT);
+
   return (
     <div className="screen">
       <header className="hd hd-row">
         <div>
           <div className="hd-t">账本</div>
           <div className="hd-s">
-            {scope === 'month' ? '本月' : '全部'} · {summary.count} 单
+            {scope === 'month' ? '本月账目' : '全部账目'} · {summary.count} 单
           </div>
         </div>
         <div className="scope">
@@ -176,141 +181,51 @@ export default function Books() {
         </div>
       </header>
 
+      {/* ---------- ① 经营总览 ---------- */}
       <section className="hero">
         <div className="hero-label">{cls === null ? '货运净收益' : `${cls} 货运净收益`}</div>
         <div className={`hero-num ${shown.net < 0 ? 'neg' : ''}`}>{money(shown.net, true)}</div>
         <div className="hero-sub">
           {shown.count} 单
-          {shown.km > 0 ? ` · ${shown.km} km · 每公里 ${moneyPerKm(shown.perKm)}` : ' · 里程未填'}
+          {shown.km > 0 ? ` · ${shown.km} km` : ' · 里程未填'}
         </div>
       </section>
+
+      <div className="profit">
+        <div className="profit-row">
+          <span>货运净收益</span>
+          <b className={rp.freight < 0 ? 'neg' : ''}>{money(rp.freight, true)}</b>
+        </div>
+        <div className="profit-row">
+          <span>路上生活（{lifeScoped.length} 笔）</span>
+          <b className="neg">−{money(rp.life)}</b>
+        </div>
+        <div className="profit-row total">
+          <span>真实到手</span>
+          <b className={rp.real < 0 ? 'neg' : 'pos'}>{money(rp.real, true)}</b>
+        </div>
+      </div>
+
+      <div className="facts">
+        <div className="fact">
+          <div className="fact-l">固定成本 / 运费</div>
+          <div className="fact-v">{cs.fee > 0 ? fmtPct(cs.fixedOfFeePct) : '—'}</div>
+        </div>
+        <div className="fact">
+          <div className="fact-l">日均生活</div>
+          <div className="fact-v">{money(rp.dailyLife)}</div>
+        </div>
+        <div className="fact">
+          <div className="fact-l">每公里净收益</div>
+          <div className="fact-v">{shown.km > 0 ? moneyPerKm(shown.perKm) : '—'}</div>
+        </div>
+      </div>
 
       {summary.conclusion && <div className="conclusion">{summary.conclusion}</div>}
 
-      {diag.insights.length > 0 && (
-        <ul className="insights">
-          {diag.insights.map((t, i) => (
-            <li key={i} className="insight">
-              {t}
-            </li>
-          ))}
-        </ul>
-      )}
-
-      {/* ---------- 真实盈亏：货运净收益 − 生活支出 ---------- */}
-      <section className="ana">
-        <div className="list-hd">
-          真实盈亏<span className="list-n">减完生活费才是到手</span>
-        </div>
-        <div className="profit">
-          <div className="profit-row">
-            <span>货运净收益</span>
-            <b className={rp.freight < 0 ? 'neg' : ''}>{money(rp.freight, true)}</b>
-          </div>
-          <div className="profit-row">
-            <span>路上生活（{lifeScoped.length} 笔）</span>
-            <b className="neg">−{money(rp.life)}</b>
-          </div>
-          <div className="profit-row total">
-            <span>真实到手</span>
-            <b className={rp.real < 0 ? 'neg' : 'pos'}>{money(rp.real, true)}</b>
-          </div>
-        </div>
-        <div className="facts">
-          <div className="fact">
-            <div className="fact-l">日均生活</div>
-            <div className="fact-v">{money(rp.dailyLife)}</div>
-          </div>
-          <div className="fact">
-            <div className="fact-l">每公里生活</div>
-            <div className="fact-v">{moneyPerKm(rp.perKmLife)}</div>
-          </div>
-          <div className="fact">
-            <div className="fact-l">生活占货运</div>
-            <div className="fact-v">{rp.freight > 0 ? fmtPct(rp.lifeOfFreight) : '—'}</div>
-          </div>
-        </div>
-      </section>
-
-      {/* ---------- 钱花在哪 ---------- */}
-      {cs.total > 0 && (
-        <section className="ana">
-          <div className="list-hd">
-            钱花在哪<span className="list-n">成本 {money(cs.total)} / 运费 {money(cs.fee)}</span>
-          </div>
-          <div className="bar">
-            {costSegs.map(s => (
-              <span
-                key={s.key}
-                className={`bar-seg seg-${s.key}`}
-                style={{ width: `${Math.max(2, s.pct * 100)}%` }}
-                title={`${s.label} ${money(s.value)}`}
-              />
-            ))}
-          </div>
-          <div className="legend">
-            {costSegs.map(s => (
-              <div className="legend-row" key={s.key}>
-                <span className={`dot seg-${s.key}`} />
-                <span className="legend-l">{s.label}</span>
-                <span className="legend-v">{money(s.value)}</span>
-                <span className="legend-p">{fmtPct(s.pct)}</span>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* ---------- 燃料：气车/油车/电车折成元/公里比 ---------- */}
-      {fuelStats.length > 0 && (
-        <section className="ana">
-          <div className="list-hd">
-            燃料<span className="list-n">折成元/公里才比得了</span>
-          </div>
-          {fuelStats.map(f => (
-            <div className="row" key={f.fuelType}>
-              <div className="row-l">
-                <div className="row-t">{fuelLabel(f.fuelType)}</div>
-                <div className="row-s">
-                  {f.count} 单{f.avgPrice !== null ? ` · 均价 ${fmtNum(f.avgPrice)} 元` : ''}
-                </div>
-              </div>
-              <div className="row-n">{moneyPerKm(f.perKm)}</div>
-            </div>
-          ))}
-        </section>
-      )}
-
-      {/* ---------- 近 6 个月趋势 ---------- */}
-      <section className="ana">
-        <div className="list-hd">
-          近 6 个月<span className="list-n">柱高＝净收益</span>
-        </div>
-        <div className="trend">
-          {trend.map(t => {
-            const h = t.count === 0 ? 0 : Math.max(3, (Math.abs(t.net) / trendMax) * 84);
-            return (
-              <div className="tcol" key={t.key}>
-                <div className="tval">{t.count === 0 ? '' : fmtNum(t.net)}</div>
-                <div className="tbar-wrap">
-                  <div
-                    className={`tbar ${t.net < 0 ? 'neg' : t.key === trend[trend.length - 1]?.key ? 'cur' : ''}`}
-                    style={{ height: `${h}px` }}
-                  />
-                </div>
-                <div className="tlabel">{t.label}</div>
-              </div>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* ---------- 按货类 ---------- */}
-      <section className="ana">
-        <div className="list-hd">
-          按货类<span className="list-n">点一个看这类明细</span>
-        </div>
-        <div className="chips" style={{ marginTop: 4 }}>
+      {/* 货类筛选：放在总览下方，数字跟着筛选走 */}
+      {summary.classes.length > 0 && (
+        <div className="chips">
           <button className={`chip ${cls === null ? 'on' : ''}`} onClick={() => setCls(null)}>
             全部货类
           </button>
@@ -324,123 +239,247 @@ export default function Books() {
             </button>
           ))}
         </div>
-        {summary.classes.length === 0 ? (
-          <div className="empty">这一屏还没有记账</div>
-        ) : (
-          summary.classes.map(c => (
-            <button
-              key={c.cls}
-              className={`row row-btn ${cls === c.cls ? 'on' : ''}`}
-              onClick={() => setCls(cls === c.cls ? null : c.cls)}
-            >
-              <div className="row-l">
-                <div className="row-t">{c.cls}</div>
-                <div className="row-s">
-                  {c.count} 单{c.km > 0 ? ` · ${c.km} km · 每公里 ${moneyPerKm(c.net / c.km)}` : ''} · 单均{' '}
-                  {money(c.avgNet, true)}
-                </div>
-              </div>
-              <div className={`row-n ${c.net < 0 ? 'neg' : 'pos'}`}>{money(c.net, true)}</div>
-            </button>
-          ))
-        )}
-      </section>
-
-      {/* ---------- 回程 / 白烧 / 绿通 ---------- */}
-      <section className="ana">
-        <div className="list-hd">回程带货值不值</div>
-        <div className="cmp">
-          <div className={`cmp-col ${backhaul.loaded ? '' : 'off'}`}>
-            <div className="cmp-l">带货</div>
-            <div className="cmp-v">{backhaul.loaded ? money(backhaul.loaded.perTrip, true) : '—'}</div>
-            <div className="cmp-s">
-              {backhaul.loaded ? `${backhaul.loaded.count} 单 · 单均净利` : '还没有带货的单'}
-            </div>
-          </div>
-          <div className={`cmp-col ${backhaul.empty ? '' : 'off'}`}>
-            <div className="cmp-l">空放</div>
-            <div className="cmp-v">{backhaul.empty ? money(backhaul.empty.perTrip, true) : '—'}</div>
-            <div className="cmp-s">{backhaul.empty ? `${backhaul.empty.count} 单 · 单均净利` : '还没有空放的单'}</div>
-          </div>
-        </div>
-        {backhaul.diffPerTrip !== null && (
-          <div className="cmp-note">
-            每单差 {money(Math.abs(backhaul.diffPerTrip))}：
-            {backhaul.diffPerTrip >= 0 ? '带货更划算，回程能配就配' : '带货反而更差，别为了凑回程倒贴'}
-          </div>
-        )}
-
-        <div className="facts">
-          <div className="fact">
-            <div className="fact-l">等待白烧</div>
-            <div className="fact-v">
-              {wait.hours > 0 ? `${fmtNum(wait.hours)} 小时 · ${money(wait.cost)}` : '没记等待'}
-            </div>
-          </div>
-          <div className="fact">
-            <div className="fact-l">绿通省下</div>
-            <div className="fact-v">{green > 0 ? money(green) : '没有绿通单'}</div>
-          </div>
-          <div className="fact">
-            <div className="fact-l">固定成本 / 运费</div>
-            <div className="fact-v">{cs.fee > 0 ? fmtPct(cs.fixedOfFeePct) : '—'}</div>
-          </div>
-        </div>
-      </section>
-
-      {/* ---------- 路线 ---------- */}
-      {routes.length > 0 && (
-        <section className="ana">
-          <div className="list-hd">
-            跑哪条线更赚<span className="list-n">{routes.length} 条线</span>
-          </div>
-          {routes.slice(0, 5).map(r => (
-            <div className="row" key={r.route}>
-              <div className="row-l">
-                <div className="row-t">{r.route}</div>
-                <div className="row-s">
-                  {r.count} 单 · 单均 {money(r.perTrip, true)}
-                  {r.km > 0 ? ` · 每公里 ${moneyPerKm(r.net / r.km)}` : ''}
-                </div>
-              </div>
-              <div className={`row-n ${r.net < 0 ? 'neg' : 'pos'}`}>{money(r.net, true)}</div>
-            </div>
-          ))}
-        </section>
       )}
 
-      {/* ---------- 明细 ---------- */}
+      {/* ---------- ② 经营分析（折叠） ---------- */}
+      <div className="fold-hd">经营分析</div>
+
+      {cs.total > 0 && (
+        <details className="fold" open>
+          <summary>
+            钱花在哪
+            <span className="fold-n">
+              成本 {money(cs.total)} / 运费 {money(cs.fee)}
+            </span>
+          </summary>
+          <div className="fold-bd">
+            <div className="bar">
+              {costSegs.map(s => (
+                <span
+                  key={s.key}
+                  className={`bar-seg seg-${s.key}`}
+                  style={{ width: `${Math.max(2, s.pct * 100)}%` }}
+                  title={`${s.label} ${money(s.value)}`}
+                />
+              ))}
+            </div>
+            <div className="legend">
+              {costSegs.map(s => (
+                <div className="legend-row" key={s.key}>
+                  <span className={`dot seg-${s.key}`} />
+                  <span className="legend-l">{s.label}</span>
+                  <span className="legend-v">{money(s.value)}</span>
+                  <span className="legend-p">{fmtPct(s.pct)}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </details>
+      )}
+
+      {fuelStats.length > 0 && (
+        <details className="fold">
+          <summary>
+            燃料
+            <span className="fold-n">折成元/公里才比得了</span>
+          </summary>
+          <div className="fold-bd">
+            {fuelStats.map(f => (
+              <div className="row" key={f.fuelType}>
+                <div className="row-l">
+                  <div className="row-t">{fuelLabel(f.fuelType)}</div>
+                  <div className="row-s">
+                    {f.count} 单{f.avgPrice !== null ? ` · 均价 ${fmtNum(f.avgPrice)} 元` : ''}
+                  </div>
+                </div>
+                <div className="row-n">{moneyPerKm(f.perKm)}</div>
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
+
+      <details className="fold">
+        <summary>
+          近 6 个月
+          <span className="fold-n">不受上方筛选影响</span>
+        </summary>
+        <div className="fold-bd">
+          <div className="trend">
+            {trend.map(t => {
+              const h = t.count === 0 ? 0 : Math.max(3, (Math.abs(t.net) / trendMax) * 84);
+              return (
+                <div className="tcol" key={t.key}>
+                  <div className="tval">{t.count === 0 ? '' : fmtNum(t.net)}</div>
+                  <div className="tbar-wrap">
+                    <div
+                      className={`tbar ${t.net < 0 ? 'neg' : t.key === trend[trend.length - 1]?.key ? 'cur' : ''}`}
+                      style={{ height: `${h}px` }}
+                    />
+                  </div>
+                  <div className="tlabel">{t.label}</div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </details>
+
+      {summary.classes.length > 0 && (
+        <details className="fold">
+          <summary>
+            按货类排名
+            <span className="fold-n">点一行可筛选</span>
+          </summary>
+          <div className="fold-bd">
+            {summary.classes.map(c => (
+              <button
+                key={c.cls}
+                className={`row row-btn ${cls === c.cls ? 'on' : ''}`}
+                onClick={() => setCls(cls === c.cls ? null : c.cls)}
+              >
+                <div className="row-l">
+                  <div className="row-t">{c.cls}</div>
+                  <div className="row-s">
+                    {c.count} 单{c.km > 0 ? ` · ${c.km} km · 每公里 ${moneyPerKm(c.net / c.km)}` : ''} · 单均{' '}
+                    {money(c.avgNet, true)}
+                  </div>
+                </div>
+                <div className={`row-n ${c.net < 0 ? 'neg' : 'pos'}`}>{money(c.net, true)}</div>
+              </button>
+            ))}
+          </div>
+        </details>
+      )}
+
+      <details className="fold">
+        <summary>
+          回程带货值不值
+          <span className="fold-n">{backhaul.known} 单认得出回程</span>
+        </summary>
+        <div className="fold-bd">
+          <div className="cmp">
+            <div className={`cmp-col ${backhaul.loaded ? '' : 'off'}`}>
+              <div className="cmp-l">带货</div>
+              <div className="cmp-v">{backhaul.loaded ? money(backhaul.loaded.perTrip, true) : '—'}</div>
+              <div className="cmp-s">
+                {backhaul.loaded ? `${backhaul.loaded.count} 单 · 单均净利` : '还没有带货的单'}
+              </div>
+            </div>
+            <div className={`cmp-col ${backhaul.empty ? '' : 'off'}`}>
+              <div className="cmp-l">空放</div>
+              <div className="cmp-v">{backhaul.empty ? money(backhaul.empty.perTrip, true) : '—'}</div>
+              <div className="cmp-s">
+                {backhaul.empty ? `${backhaul.empty.count} 单 · 单均净利` : '还没有空放的单'}
+              </div>
+            </div>
+          </div>
+          {backhaul.diffPerTrip !== null && (
+            <div className="cmp-note">
+              每单差 {money(Math.abs(backhaul.diffPerTrip))}：
+              {backhaul.diffPerTrip >= 0 ? '带货更划算，回程能配就配' : '带货反而更差，别为了凑回程倒贴'}
+            </div>
+          )}
+          <div className="facts">
+            <div className="fact">
+              <div className="fact-l">等待白烧</div>
+              <div className="fact-v">
+                {wait.hours > 0 ? `${fmtNum(wait.hours)} 小时 · ${money(wait.cost)}` : '没记等待'}
+              </div>
+            </div>
+            <div className="fact">
+              <div className="fact-l">绿通省下</div>
+              <div className="fact-v">{green > 0 ? money(green) : '没有绿通单'}</div>
+            </div>
+            <div className="fact">
+              <div className="fact-l">每公里生活</div>
+              <div className="fact-v">{moneyPerKm(rp.perKmLife)}</div>
+            </div>
+          </div>
+        </div>
+      </details>
+
+      {routes.length > 0 && (
+        <details className="fold">
+          <summary>
+            跑哪条线更赚
+            <span className="fold-n">{routes.length} 条线</span>
+          </summary>
+          <div className="fold-bd">
+            {routes.slice(0, 5).map(r => (
+              <div className="row" key={r.route}>
+                <div className="row-l">
+                  <div className="row-t">{r.route}</div>
+                  <div className="row-s">
+                    {r.count} 单 · 单均 {money(r.perTrip, true)}
+                    {r.km > 0 ? ` · 每公里 ${moneyPerKm(r.net / r.km)}` : ''}
+                  </div>
+                </div>
+                <div className={`row-n ${r.net < 0 ? 'neg' : 'pos'}`}>{money(r.net, true)}</div>
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
+
+      {diag.insights.length > 0 && (
+        <details className="fold">
+          <summary>
+            经营诊断
+            <span className="fold-n">{diag.insights.length} 条</span>
+          </summary>
+          <div className="fold-bd">
+            <ul className="insights">
+              {diag.insights.map((t, i) => (
+                <li key={i} className="insight">
+                  {t}
+                </li>
+              ))}
+            </ul>
+          </div>
+        </details>
+      )}
+
+      {/* ---------- ③ 经营明细 ---------- */}
+      <div className="fold-hd">经营明细</div>
       <section className="ana">
         <div className="list-hd">
-          明细<span className="list-n">{rows.length} 单</span>
+          最近账目<span className="list-n">{rows.length} 单</span>
         </div>
         {books === null ? (
           <div className="empty">读取中…</div>
         ) : rows.length === 0 ? (
           <div className="empty">这一屏还没有账目</div>
         ) : (
-          rows.map(b => {
-            const net = netOf(b);
-            return (
-              <div className="row" key={b.id}>
-                <div className="row-l">
-                  <div className="row-t">
-                    {b.from} → {b.to}
+          <>
+            {visibleRows.map(b => {
+              const net = netOf(b);
+              return (
+                <div className="row" key={b.id}>
+                  <div className="row-l">
+                    <div className="row-t">
+                      {b.from} → {b.to}
+                    </div>
+                    <div className="row-s">
+                      {dayLabel(b.ts)} · {clsOf(b)}
+                      {b.km ? ` · ${b.km} km` : ''}
+                    </div>
                   </div>
-                  <div className="row-s">
-                    {dayLabel(b.ts)} · {clsOf(b)}
-                    {b.km ? ` · ${b.km} km` : ''}
+                  <div className="row-r">
+                    <div className={`row-n ${net < 0 ? 'neg' : 'pos'}`}>{money(net, net !== 0)}</div>
+                    <button className="row-x" onClick={() => del(b.id)} aria-label="删除这一单">
+                      删
+                    </button>
                   </div>
                 </div>
-                <div className="row-r">
-                  <div className={`row-n ${net < 0 ? 'neg' : 'pos'}`}>{money(net, net !== 0)}</div>
-                  <button className="row-x" onClick={() => del(b.id)} aria-label="删除这一单">
-                    删
-                  </button>
-                </div>
-              </div>
-            );
-          })
+              );
+            })}
+            {rows.length > RECENT && (
+              <button className="btn-g" style={{ marginTop: 10 }} onClick={() => setShowAll(v => !v)}>
+                {showAll ? '收起，只看最近 5 条' : `查看全部 ${rows.length} 条`}
+              </button>
+            )}
+          </>
         )}
       </section>
 
