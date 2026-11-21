@@ -1,9 +1,14 @@
 /**
  * 应用骨架：路由 + 底部导航
- * 移动端底部导航：首页 / 找货 / 账本 / AI助手 / 订单 / 我的
+ *
+ * 改版（P-01）：从 6 个 tab 收缩到 4 个 —— 首页 / 账本 / 生活 / 我的。
+ * 找货、问一问、订单已从导航移除（数据源不在自己手里，先不做），
+ * 但路由保留，历史链接与详情页不失效。
  */
 import { NavLink, Route, Routes } from 'react-router-dom';
-import Dashboard from './pages/Dashboard';
+import Home from './pages/Home';
+import Record from './pages/Record';
+import Life from './pages/Life';
 import LoadHall from './pages/LoadHall';
 import LoadDetail from './pages/LoadDetail';
 import Assistant from './pages/Assistant';
@@ -16,12 +21,10 @@ import PostCargo from './pages/PostCargo';
 import Login from './pages/Login';
 
 const NAV = [
-  { to: '/', label: '首页', ic: '🏠', end: true },
-  { to: '/hall', label: '找货', ic: '🚛', end: false },
-  { to: '/books', label: '账本', ic: '💰', end: false },
-  { to: '/assistant', label: '问一问', ic: '🔍', end: false },
-  { to: '/orders', label: '订单', ic: '📋', end: false },
-  { to: '/me', label: '我的', ic: '👤', end: false },
+  { to: '/', label: '首页', end: true },
+  { to: '/books', label: '账本', end: false },
+  { to: '/life', label: '生活', end: false },
+  { to: '/me', label: '我的', end: false },
 ];
 
 export default function App() {
@@ -29,7 +32,9 @@ export default function App() {
     <div className="app-shell">
       <div className="page">
         <Routes>
-          <Route path="/" element={<Dashboard />} />
+          <Route path="/" element={<Home />} />
+          <Route path="/record" element={<Record />} />
+          <Route path="/life" element={<Life />} />
           <Route path="/hall" element={<LoadHall />} />
           <Route path="/cargos/:id" element={<LoadDetail />} />
           <Route path="/assistant" element={<Assistant />} />
@@ -50,8 +55,7 @@ export default function App() {
             end={n.end}
             className={({ isActive }) => `nav-item ${isActive ? 'on' : ''}`}
           >
-            <span className="ic">{n.ic}</span>
-            <span>{n.label}</span>
+            {n.label}
           </NavLink>
         ))}
       </nav>

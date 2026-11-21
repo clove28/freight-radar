@@ -57,6 +57,14 @@ export interface Cargo {
 }
 
 /**
+ * 燃料类型：重卡实际就这几种，记录页/分析页都要按它走
+ *   diesel 柴油 · gasoline 汽油（轻卡/微卡）· lng 液化天然气（kg）
+ *   cng 压缩天然气（m³）· ev 电·充电（kWh）· ev_swap 电·换电（kWh）
+ * 单位不同，价格不能混着比 —— 每公里燃料成本统一折算成「元/公里」再进分析。
+ */
+export type FuelType = 'diesel' | 'gasoline' | 'lng' | 'cng' | 'ev' | 'ev_swap';
+
+/**
  * 车辆档案（司机自己的车）
  * 成本计算所需的全部车辆参数都从这来，不硬编码在计算函数里。
  */
@@ -82,6 +90,20 @@ export interface Vehicle {
   homeCities: string[];
   /** 常跑路线 */
   routes: SavedRoute[];
+  /** 车长（米）：4.2 / 6.8 / 9.6 / 13 / 17.5（P-02 车辆信息） */
+  truckLen?: number;
+  /** 轴数：2 / 4 / 6（高速按轴收费，漏了路费永远算不准） */
+  axis?: number;
+  /** 燃料类型：决定燃料单价与计量单位 */
+  fuelType?: FuelType;
+  /** 月供（元/月）：摊折旧 */
+  monthlyPayment?: number;
+  /** 保险（元/年） */
+  insurancePerYear?: number;
+  /** 保养 + 轮胎（元/年） */
+  maintPerYear?: number;
+  /** 年行驶里程（万公里）：把「年成本」摊成「每公里固定成本」的分母 */
+  annualKm?: number;
 }
 
 /** 常跑路线（司机保存的熟悉线路） */
@@ -191,6 +213,61 @@ export interface BookEntry {
   note: string;
   /** 里程（公里，P11：记账时保存，统计/每公里收益用真实值） */
   km?: number;
+  /** 货类（P-03：记账时选，账本按货类汇总；旧数据缺失时回退到 note 首段） */
+  cls?: string;
+  /** 单程里程（公里）：往返口径下来的原始里程，分析「每单跑多远」用 */
+  oneWayKm?: number;
+  /** 回程：空放 / 带货（分析回程带货到底划不划算） */
+  backhaul?: 'empty' | 'loaded';
+  /** 回程运费（元，带货时才有） */
+  backFee?: number;
+  /** 装卸等待（小时） */
+  waitHours?: number;
+  /** 本单摊到的固定成本（元）：从 other 里单独标出来，才能做成本结构分析 */
+  fixedCost?: number;
+  /** 本单实际加注的燃料类型（气价/油价/电价波动大，必须按单记） */
+  fuelType?: FuelType;
+  /** 本单实际加注单价（元/L、元/kg、元/m³ 或 元/kWh） */
+  energyPrice?: number;
+}
+
+/* ------------------------------------------------------------------
+ * 路上生活账（P-05）
+ * 货运单记「挣多少」，生活账记「路上花多少」：住宿、吃饭、烟、药……
+ * 真实到手 = 货运净收益 − 生活支出。
+ * ------------------------------------------------------------------ */
+
+/** 生活账分类（顺序即录入页的按钮顺序） */
+export const LIFE_CATEGORIES = [
+  '住宿',
+  '餐饮',
+  '买菜做饭',
+  '水果零食',
+  '烟',
+  '药',
+  '通讯',
+  '洗车停车',
+  '维修',
+  '罚款',
+  '其他',
+] as const;
+
+export type LifeCategory = (typeof LIFE_CATEGORIES)[number];
+
+/** 一条生活开销 */
+export interface LifeEntry {
+  id: string;
+  /** 发生时间（毫秒） */
+  ts: number;
+  category: string;
+  /** 金额（元，正数） */
+  amount: number;
+  /** 备注：买了什么、在哪 */
+  note?: string;
+  /** 所在城市 / 服务区（可选，便于按路线摊） */
+  place?: string;
+  /** 语音原文（语音录入时留档，便于回溯与纠错） */
+  voiceText?: string;
 }
 
 /** Dashboard 首页聚合数据 */

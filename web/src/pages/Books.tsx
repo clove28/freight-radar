@@ -1,134 +1,106 @@
 /**
- * 收益账本（P12）
+ * 账本 —— 记录只是原料，这一页要回答：钱花在哪、在变好还是变差、该接什么
  *
- * 月度汇总（单数/运费/成本/净赚/绿通省钱）+ 记一笔表单（含 km 里程）+
- * 明细列表（倒序，km 缺失可补录，可删除）。
- * 数据全部来自后端 /api/books 与 /api/stats，页面不做业务计算。
+ * 结构（P-01 简约 + P-04 分析）：
+ *   1. 一个大数字（净收益）+ 时间范围
+ *   2. 一句话结论 + 2–3 条诊断（按影响排序）
+ *   3. 钱花在哪：成本结构（油 / 路 / 固定 / 等待 / 杂项）
+ *   4. 近 6 个月趋势（纯 CSS 柱状，不引图表库）
+ *   5. 按货类：筛选 + 排行
+ *   6. 回程带货值不值 + 白烧/省下的钱
+ *   7. 跑哪条线更赚
+ *   8. 明细（可删）
+ *
+ * 页面上只有一个主按钮（记一单），导出/打印是等宽小字。
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
-import type { BookEntry, StatsView } from '../api/types';
-import { EmptyState, ErrorState, Loading } from '../components/ui';
-import { fmtMoney, fmtNum } from '../utils/format';
+import type { BookEntry, DriverPrefs, LifeEntry } from '../api/types';
+import { fuelLabel, money, moneyPerKm } from '../lib/costModel';
+import { clsOf, dayLabel, filterByClass, filterThisMonth, netOf, summarize } from '../lib/booksView';
+import {
+  backhaulCompare,
+  costStructure,
+  diagnose,
+  greenTotal,
+  monthTrend,
+  routeRanks,
+  waitTotal,
+} from '../lib/analysis';
+import { filterMonth, realProfit } from '../lib/lifeView';
+import { fmtNum, fmtPct } from '../utils/format';
 
-type State = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; books: BookEntry[] };
-
-/** 记账表单草稿 */
-interface Draft {
-  from: string;
-  to: string;
-  km: string;
-  fee: string;
-  fuel: string;
-  toll: string;
-  other: string;
-  greenSave: string;
-  note: string;
-}
-
-const EMPTY_DRAFT: Draft = { from: '', to: '', km: '', fee: '', fuel: '', toll: '', other: '', greenSave: '', note: '' };
+type Scope = 'month' | 'all';
 
 export default function Books() {
-  const [state, setState] = useState<State>({ status: 'loading' });
-  const [stats, setStats] = useState<StatsView | null>(null);
-  const [showForm, setShowForm] = useState(false);
-  const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const navigate = useNavigate();
+  const [books, setBooks] = useState<BookEntry[] | null>(null);
+  const [life, setLife] = useState<LifeEntry[]>([]);
+  const [prefs, setPrefs] = useState<DriverPrefs | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [scope, setScope] = useState<Scope>('all');
+  const [cls, setCls] = useState<string | null>(null);
   const [toast, setToast] = useState('');
-  // km 补录状态：{ 账目id: 输入值 }
-  const [kmDraft, setKmDraft] = useState<Record<string, string>>({});
 
   const flash = (msg: string) => {
     setToast(msg);
     setTimeout(() => setToast(''), 2500);
   };
 
-  const load = useCallback(() => {
-    setState({ status: 'loading' });
+  const load = () => {
+    setErr(null);
     api
       .listBooks()
-      .then(books => {
-        setState({ status: 'ready', books });
-        api.getStats().then(setStats).catch(() => setStats(null));
-      })
-      .catch(e => setState({ status: 'error', message: (e as Error).message }));
+      .then(list => setBooks([...list].sort((a, b) => b.ts - a.ts)))
+      .catch(e => {
+        setBooks([]);
+        setErr((e as Error).message);
+      });
+  };
+
+  useEffect(() => {
+    load();
+    api.getPrefs().then(setPrefs).catch(() => setPrefs(null));
+    api
+      .listLife()
+      .then(setLife)
+      .catch(() => setLife([]));
   }, []);
 
-  useEffect(load, [load]);
+  /** 先按时间范围筛，再按货类筛 */
+  const scoped = useMemo(() => {
+    if (!books) return [];
+    return scope === 'month' ? filterThisMonth(books) : books;
+  }, [books, scope]);
 
-  const patchDraft = (k: keyof Draft, v: string) => setDraft(d => ({ ...d, [k]: v }));
+  const summary = useMemo(() => summarize(scoped), [scoped]);
+  const rows = useMemo(() => filterByClass(scoped, cls), [scoped, cls]);
 
-  /** P13：进入编辑模式（表单填充） */
-  const startEdit = (b: BookEntry) => {
-    setDraft({
-      from: b.from,
-      to: b.to,
-      km: b.km ? String(b.km) : '',
-      fee: String(b.fee),
-      fuel: String(b.fuel),
-      toll: String(b.toll),
-      other: String(b.other),
-      greenSave: String(b.greenSave),
-      note: b.note,
-    });
-    setEditingId(b.id);
-    setShowForm(true);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
+  /** 各块分析：都用同一份「当前范围」的账目，口径不会互相打架 */
+  const analysis = useMemo(() => {
+    const minPerKm = prefs?.minPerKm ?? null;
+    return {
+      cs: costStructure(scoped),
+      diag: diagnose(scoped, { minPerKm }),
+      routes: routeRanks(scoped),
+      backhaul: backhaulCompare(scoped),
+      wait: waitTotal(scoped),
+      green: greenTotal(scoped),
+    };
+  }, [scoped, prefs]);
 
-  const submit = async () => {
-    if (!draft.from.trim() || !draft.to.trim()) {
-      flash('请填写出发与目的城市');
-      return;
-    }
-    setBusy(true);
-    try {
-      const payload = {
-        from: draft.from.trim(),
-        to: draft.to.trim(),
-        km: draft.km ? Number(draft.km) : undefined,
-        fee: Number(draft.fee) || 0,
-        fuel: Number(draft.fuel) || 0,
-        toll: Number(draft.toll) || 0,
-        other: Number(draft.other) || 0,
-        greenSave: Number(draft.greenSave) || 0,
-        note: draft.note.trim(),
-      };
-      if (editingId) {
-        await api.updateBookFull(editingId, payload);
-        flash('账目已更新');
-      } else {
-        await api.addBook(payload);
-        flash('已记入账本');
-      }
-      setShowForm(false);
-      setEditingId(null);
-      setDraft(EMPTY_DRAFT);
-      load();
-    } catch (e) {
-      flash(`保存失败：${(e as Error).message}`);
-    } finally {
-      setBusy(false);
-    }
-  };
+  /** 趋势固定看近 6 个月（不受「本月/全部」影响，否则只有一根柱子） */
+  const trend = useMemo(() => monthTrend(books ?? []), [books]);
 
-  const saveKm = async (id: string) => {
-    const km = Number(kmDraft[id]);
-    if (!(km > 0)) {
-      flash('请输入有效的里程');
-      return;
-    }
-    try {
-      await api.updateBook(id, { km });
-      flash('里程已更新');
-      load();
-    } catch (e) {
-      flash(`更新失败：${(e as Error).message}`);
-    }
-  };
+  // 筛某个货类时，数字跟着这个货类走
+  const shown = useMemo(
+    () => (cls === null ? summary : summarize(filterByClass(scoped, cls))),
+    [summary, scoped, cls],
+  );
 
   const del = async (id: string) => {
+    if (!window.confirm('删掉这一单？删了就没了')) return;
     try {
       await api.deleteBook(id);
       flash('已删除');
@@ -138,155 +110,354 @@ export default function Books() {
     }
   };
 
+  const { cs, diag, routes, backhaul, wait, green } = analysis;
+  const trendMax = Math.max(...trend.map(t => Math.abs(t.net)), 1);
+
+  /** 真实盈亏：货运净收益 − 生活支出（生活账按同一时间范围取） */
+  const lifeScoped = useMemo(() => (scope === 'month' ? filterMonth(life) : life), [life, scope]);
+  const rp = useMemo(() => realProfit(scoped, lifeScoped), [scoped, lifeScoped]);
+
+  /** 分燃料看每公里燃料成本（气车/电车/油车不能混着比，先折成元/公里） */
+  const fuelStats = useMemo(() => {
+    const map = new Map<string, { fuelType: string; count: number; cost: number; km: number; priceSum: number; priceN: number }>();
+    for (const b of scoped) {
+      const km = b.km ?? 0;
+      if (!b.fuelType || km <= 0) continue;
+      const cur = map.get(b.fuelType) ?? {
+        fuelType: b.fuelType,
+        count: 0,
+        cost: 0,
+        km: 0,
+        priceSum: 0,
+        priceN: 0,
+      };
+      cur.count += 1;
+      cur.cost += b.fuel;
+      cur.km += km;
+      if (b.energyPrice) {
+        cur.priceSum += b.energyPrice;
+        cur.priceN += 1;
+      }
+      map.set(b.fuelType, cur);
+    }
+    return [...map.values()]
+      .map(s => ({
+        ...s,
+        perKm: s.km > 0 ? s.cost / s.km : 0,
+        avgPrice: s.priceN > 0 ? s.priceSum / s.priceN : null,
+      }))
+      .sort((a, b) => b.count - a.count);
+  }, [scoped]);
+
+  const costSegs = [
+    { key: 'fuel', label: '燃料', value: cs.fuel, pct: cs.fuelPct },
+    { key: 'toll', label: '路费', value: cs.toll, pct: cs.tollPct },
+    { key: 'fixed', label: '固定成本', value: cs.fixed, pct: cs.fixedPct },
+    { key: 'wait', label: '等待', value: cs.wait, pct: cs.waitPct },
+    { key: 'misc', label: '杂项', value: cs.misc, pct: cs.miscPct },
+  ].filter(s => s.value > 0);
+
   return (
-    <div>
-      <header className="topbar">
-        <div className="brand">
-          <div className="logo">💰</div>
-          <div>
-            <div className="bname">收益账本</div>
-            <div className="bsub">每趟挣多少，一目了然</div>
+    <div className="screen">
+      <header className="hd hd-row">
+        <div>
+          <div className="hd-t">账本</div>
+          <div className="hd-s">
+            {scope === 'month' ? '本月' : '全部'} · {summary.count} 单
           </div>
+        </div>
+        <div className="scope">
+          <button className={`scope-b ${scope === 'month' ? 'on' : ''}`} onClick={() => setScope('month')}>
+            本月
+          </button>
+          <button className={`scope-b ${scope === 'all' ? 'on' : ''}`} onClick={() => setScope('all')}>
+            全部
+          </button>
         </div>
       </header>
 
-      {toast && (
-        <div style={{ margin: '10px 12px 0', padding: 10, borderRadius: 10, background: 'rgba(249,115,22,.08)', color: '#ea580c', fontSize: 13, textAlign: 'center' }}>
-          {toast}
+      <section className="hero">
+        <div className="hero-label">{cls === null ? '货运净收益' : `${cls} 货运净收益`}</div>
+        <div className={`hero-num ${shown.net < 0 ? 'neg' : ''}`}>{money(shown.net, true)}</div>
+        <div className="hero-sub">
+          {shown.count} 单
+          {shown.km > 0 ? ` · ${shown.km} km · 每公里 ${moneyPerKm(shown.perKm)}` : ' · 里程未填'}
         </div>
+      </section>
+
+      {summary.conclusion && <div className="conclusion">{summary.conclusion}</div>}
+
+      {diag.insights.length > 0 && (
+        <ul className="insights">
+          {diag.insights.map((t, i) => (
+            <li key={i} className="insight">
+              {t}
+            </li>
+          ))}
+        </ul>
       )}
 
-      {/* 月度汇总（P13：真实运费/成本/里程） */}
-      {stats && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 6, margin: '10px 12px 0' }}>
-          {[
-            { label: '本月单数', value: String(stats.monthly[stats.monthly.length - 1]?.orders ?? 0) },
-            { label: '本月净赚', value: fmtNum(stats.monthIncome), color: stats.monthIncome >= 0 ? '#16a34a' : '#dc2626' },
-            { label: '本月运费', value: fmtNum(stats.monthFee) },
-            { label: '本月成本', value: fmtNum(stats.monthCost), color: '#6b6b6f' },
-          ].map(s => (
-            <div key={s.label} className="card" style={{ margin: 0, padding: '9px 4px', textAlign: 'center' }}>
-              <div style={{ fontSize: 10, color: '#8a8a90' }}>{s.label}</div>
-              <div style={{ fontSize: 15, fontWeight: 800, color: s.color ?? '#1c1c1e' }}>{s.value}</div>
+      {/* ---------- 真实盈亏：货运净收益 − 生活支出 ---------- */}
+      <section className="ana">
+        <div className="list-hd">
+          真实盈亏<span className="list-n">减完生活费才是到手</span>
+        </div>
+        <div className="profit">
+          <div className="profit-row">
+            <span>货运净收益</span>
+            <b className={rp.freight < 0 ? 'neg' : ''}>{money(rp.freight, true)}</b>
+          </div>
+          <div className="profit-row">
+            <span>路上生活（{lifeScoped.length} 笔）</span>
+            <b className="neg">−{money(rp.life)}</b>
+          </div>
+          <div className="profit-row total">
+            <span>真实到手</span>
+            <b className={rp.real < 0 ? 'neg' : 'pos'}>{money(rp.real, true)}</b>
+          </div>
+        </div>
+        <div className="facts">
+          <div className="fact">
+            <div className="fact-l">日均生活</div>
+            <div className="fact-v">{money(rp.dailyLife)}</div>
+          </div>
+          <div className="fact">
+            <div className="fact-l">每公里生活</div>
+            <div className="fact-v">{moneyPerKm(rp.perKmLife)}</div>
+          </div>
+          <div className="fact">
+            <div className="fact-l">生活占货运</div>
+            <div className="fact-v">{rp.freight > 0 ? fmtPct(rp.lifeOfFreight) : '—'}</div>
+          </div>
+        </div>
+      </section>
+
+      {/* ---------- 钱花在哪 ---------- */}
+      {cs.total > 0 && (
+        <section className="ana">
+          <div className="list-hd">
+            钱花在哪<span className="list-n">成本 {money(cs.total)} / 运费 {money(cs.fee)}</span>
+          </div>
+          <div className="bar">
+            {costSegs.map(s => (
+              <span
+                key={s.key}
+                className={`bar-seg seg-${s.key}`}
+                style={{ width: `${Math.max(2, s.pct * 100)}%` }}
+                title={`${s.label} ${money(s.value)}`}
+              />
+            ))}
+          </div>
+          <div className="legend">
+            {costSegs.map(s => (
+              <div className="legend-row" key={s.key}>
+                <span className={`dot seg-${s.key}`} />
+                <span className="legend-l">{s.label}</span>
+                <span className="legend-v">{money(s.value)}</span>
+                <span className="legend-p">{fmtPct(s.pct)}</span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* ---------- 燃料：气车/油车/电车折成元/公里比 ---------- */}
+      {fuelStats.length > 0 && (
+        <section className="ana">
+          <div className="list-hd">
+            燃料<span className="list-n">折成元/公里才比得了</span>
+          </div>
+          {fuelStats.map(f => (
+            <div className="row" key={f.fuelType}>
+              <div className="row-l">
+                <div className="row-t">{fuelLabel(f.fuelType)}</div>
+                <div className="row-s">
+                  {f.count} 单{f.avgPrice !== null ? ` · 均价 ${fmtNum(f.avgPrice)} 元` : ''}
+                </div>
+              </div>
+              <div className="row-n">{moneyPerKm(f.perKm)}</div>
             </div>
           ))}
-        </div>
-      )}
-      {stats && stats.monthKm > 0 && (
-        <div style={{ margin: '6px 12px 0', fontSize: 11, color: '#8a8a90', textAlign: 'center' }}>
-          本月里程 {fmtNum(stats.monthKm)} km ｜ 平均每公里 {fmtNum(stats.avgPerKmAll)} 元
-        </div>
+        </section>
       )}
 
-      {/* 记一笔 / 打印导出 */}
-      <div style={{ margin: '12px 12px 0', display: 'flex', gap: 8 }}>
-        <button className="btn-p" style={{ flex: 1 }} onClick={() => { setEditingId(null); setDraft(EMPTY_DRAFT); setShowForm(v => !v); }}>
-          {showForm ? '✕ 收起' : '➕ 记一笔'}
-        </button>
-        <button className="btn-g" style={{ flex: 1 }} onClick={() => window.print()}>
-          🖨️ 打印/存PDF
-        </button>
-      </div>
-      {/* P15 导出报表 */}
-      <div style={{ margin: '8px 12px 0', display: 'flex', gap: 8 }}>
-        <button className="btn-g" style={{ flex: 1 }} onClick={() => api.exportBooksHtml()}>
-          📄 导出HTML报表
-        </button>
-        <button className="btn-g" style={{ flex: 1 }} onClick={() => api.exportBooksCsv()}>
-          📊 导出CSV
-        </button>
-      </div>
+      {/* ---------- 近 6 个月趋势 ---------- */}
+      <section className="ana">
+        <div className="list-hd">
+          近 6 个月<span className="list-n">柱高＝净收益</span>
+        </div>
+        <div className="trend">
+          {trend.map(t => {
+            const h = t.count === 0 ? 0 : Math.max(3, (Math.abs(t.net) / trendMax) * 84);
+            return (
+              <div className="tcol" key={t.key}>
+                <div className="tval">{t.count === 0 ? '' : fmtNum(t.net)}</div>
+                <div className="tbar-wrap">
+                  <div
+                    className={`tbar ${t.net < 0 ? 'neg' : t.key === trend[trend.length - 1]?.key ? 'cur' : ''}`}
+                    style={{ height: `${h}px` }}
+                  />
+                </div>
+                <div className="tlabel">{t.label}</div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
 
-      {showForm && (
-        <div className="card" style={{ marginTop: 10, background: '#eceef1' }}>
-          <div style={{ fontWeight: 800, marginBottom: 8 }}>{editingId ? '✏️ 编辑账目' : '➕ 记一笔'}</div>
-          <div className="two">
-            <input className="inp" placeholder="出发城市" value={draft.from} onChange={e => patchDraft('from', e.target.value)} />
-            <input className="inp" placeholder="目的城市" value={draft.to} onChange={e => patchDraft('to', e.target.value)} />
-          </div>
-          <div className="two">
-            <input className="inp" type="number" placeholder="里程(km)" value={draft.km} onChange={e => patchDraft('km', e.target.value)} />
-            <input className="inp" type="number" placeholder="运费(元)" value={draft.fee} onChange={e => patchDraft('fee', e.target.value)} />
-          </div>
-          <div className="two">
-            <input className="inp" type="number" placeholder="油费(元)" value={draft.fuel} onChange={e => patchDraft('fuel', e.target.value)} />
-            <input className="inp" type="number" placeholder="过路费(元)" value={draft.toll} onChange={e => patchDraft('toll', e.target.value)} />
-          </div>
-          <div className="two">
-            <input className="inp" type="number" placeholder="食宿其他(元)" value={draft.other} onChange={e => patchDraft('other', e.target.value)} />
-            <input className="inp" type="number" placeholder="绿通省钱(元)" value={draft.greenSave} onChange={e => patchDraft('greenSave', e.target.value)} />
-          </div>
-          <input className="inp" placeholder="备注（选填）" value={draft.note} onChange={e => patchDraft('note', e.target.value)} />
-          <div style={{ marginTop: 8, fontSize: 11, color: '#8a8a90' }}>
-            净赚 = 运费 −（油费+过路费+食宿其他）；填写里程后每公里收益才准确
-          </div>
-          <button className="btn-p" style={{ marginTop: 8 }} onClick={submit} disabled={busy}>
-            {busy ? '保存中…' : editingId ? '💾 更新账目' : '💾 保存'}
+      {/* ---------- 按货类 ---------- */}
+      <section className="ana">
+        <div className="list-hd">
+          按货类<span className="list-n">点一个看这类明细</span>
+        </div>
+        <div className="chips" style={{ marginTop: 4 }}>
+          <button className={`chip ${cls === null ? 'on' : ''}`} onClick={() => setCls(null)}>
+            全部货类
           </button>
+          {summary.classes.map(c => (
+            <button
+              key={c.cls}
+              className={`chip ${cls === c.cls ? 'on' : ''}`}
+              onClick={() => setCls(cls === c.cls ? null : c.cls)}
+            >
+              {c.cls} <b>{c.count}</b>
+            </button>
+          ))}
         </div>
-      )}
+        {summary.classes.length === 0 ? (
+          <div className="empty">这一屏还没有记账</div>
+        ) : (
+          summary.classes.map(c => (
+            <button
+              key={c.cls}
+              className={`row row-btn ${cls === c.cls ? 'on' : ''}`}
+              onClick={() => setCls(cls === c.cls ? null : c.cls)}
+            >
+              <div className="row-l">
+                <div className="row-t">{c.cls}</div>
+                <div className="row-s">
+                  {c.count} 单{c.km > 0 ? ` · ${c.km} km · 每公里 ${moneyPerKm(c.net / c.km)}` : ''} · 单均{' '}
+                  {money(c.avgNet, true)}
+                </div>
+              </div>
+              <div className={`row-n ${c.net < 0 ? 'neg' : 'pos'}`}>{money(c.net, true)}</div>
+            </button>
+          ))
+        )}
+      </section>
 
-      {/* 明细 */}
-      <div className="sec-hd">明细<span className="sec-n">{state.status === 'ready' ? `${state.books.length} 笔` : ''}</span></div>
-
-      {state.status === 'loading' && <Loading text="正在读取账本…" />}
-      {state.status === 'error' && <ErrorState message={state.message} onRetry={load} />}
-      {state.status === 'ready' && state.books.length === 0 && (
-        <EmptyState icon="💰" text="还没有记账" action={<div style={{ fontSize: 12, color: '#8a8a90' }}>点"记一笔"开始</div>} />
-      )}
-      {state.status === 'ready' &&
-        state.books.map(b => {
-          const income = b.fee - b.fuel - b.toll - b.other;
-          return (
-            <div key={b.id} className="card" style={{ marginBottom: 8 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontWeight: 800 }}>{b.from} → {b.to}</span>
-                <span style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-                  <span className={`money ${income >= 0 ? 'positive' : 'negative'}`} style={{ fontSize: 16 }}>
-                    {income >= 0 ? '+' : ''}{fmtMoney(income)}
-                  </span>
-                  <button
-                    onClick={() => startEdit(b)}
-                    style={{ background: 'none', border: 'none', color: '#f97316', fontSize: 14, cursor: 'pointer' }}
-                    title="编辑"
-                  >
-                    ✏️
-                  </button>
-                  <button
-                    onClick={() => del(b.id)}
-                    style={{ background: 'none', border: 'none', color: '#dc2626', fontSize: 16, cursor: 'pointer' }}
-                    title="删除"
-                  >
-                    ✕
-                  </button>
-                </span>
-              </div>
-              <div style={{ marginTop: 5, fontSize: 12, color: '#6b6b6f' }}>
-                运费 {fmtNum(b.fee)} ｜ 油 {fmtNum(b.fuel)} ｜ 过路费 {fmtNum(b.toll)} ｜ 其他 {fmtNum(b.other)}
-                {b.greenSave > 0 && <span style={{ color: '#16a34a' }}> ｜ 🌿省 {fmtNum(b.greenSave)}</span>}
-              </div>
-              <div style={{ marginTop: 5, display: 'flex', alignItems: 'center', gap: 8, fontSize: 11.5, color: '#8a8a90' }}>
-                {b.km ? (
-                  <span>📏 {b.km}km{b.km > 0 && income !== 0 ? `（${fmtNum(income / b.km)} 元/km）` : ''}</span>
-                ) : (
-                  <>
-                    <span>📏 里程未填</span>
-                    <input
-                      className="inp" type="number" placeholder="补录km"
-                      style={{ width: 90, padding: '3px 8px', fontSize: 12 }}
-                      value={kmDraft[b.id] ?? ''}
-                      onChange={e => setKmDraft(d => ({ ...d, [b.id]: e.target.value }))}
-                    />
-                    <button className="btn-g" style={{ width: 'auto', padding: '3px 10px', fontSize: 11.5 }} onClick={() => saveKm(b.id)}>
-                      保存
-                    </button>
-                  </>
-                )}
-                {b.note && <span>｜ {b.note}</span>}
-              </div>
+      {/* ---------- 回程 / 白烧 / 绿通 ---------- */}
+      <section className="ana">
+        <div className="list-hd">回程带货值不值</div>
+        <div className="cmp">
+          <div className={`cmp-col ${backhaul.loaded ? '' : 'off'}`}>
+            <div className="cmp-l">带货</div>
+            <div className="cmp-v">{backhaul.loaded ? money(backhaul.loaded.perTrip, true) : '—'}</div>
+            <div className="cmp-s">
+              {backhaul.loaded ? `${backhaul.loaded.count} 单 · 单均净利` : '还没有带货的单'}
             </div>
-          );
-        })}
+          </div>
+          <div className={`cmp-col ${backhaul.empty ? '' : 'off'}`}>
+            <div className="cmp-l">空放</div>
+            <div className="cmp-v">{backhaul.empty ? money(backhaul.empty.perTrip, true) : '—'}</div>
+            <div className="cmp-s">{backhaul.empty ? `${backhaul.empty.count} 单 · 单均净利` : '还没有空放的单'}</div>
+          </div>
+        </div>
+        {backhaul.diffPerTrip !== null && (
+          <div className="cmp-note">
+            每单差 {money(Math.abs(backhaul.diffPerTrip))}：
+            {backhaul.diffPerTrip >= 0 ? '带货更划算，回程能配就配' : '带货反而更差，别为了凑回程倒贴'}
+          </div>
+        )}
+
+        <div className="facts">
+          <div className="fact">
+            <div className="fact-l">等待白烧</div>
+            <div className="fact-v">
+              {wait.hours > 0 ? `${fmtNum(wait.hours)} 小时 · ${money(wait.cost)}` : '没记等待'}
+            </div>
+          </div>
+          <div className="fact">
+            <div className="fact-l">绿通省下</div>
+            <div className="fact-v">{green > 0 ? money(green) : '没有绿通单'}</div>
+          </div>
+          <div className="fact">
+            <div className="fact-l">固定成本 / 运费</div>
+            <div className="fact-v">{cs.fee > 0 ? fmtPct(cs.fixedOfFeePct) : '—'}</div>
+          </div>
+        </div>
+      </section>
+
+      {/* ---------- 路线 ---------- */}
+      {routes.length > 0 && (
+        <section className="ana">
+          <div className="list-hd">
+            跑哪条线更赚<span className="list-n">{routes.length} 条线</span>
+          </div>
+          {routes.slice(0, 5).map(r => (
+            <div className="row" key={r.route}>
+              <div className="row-l">
+                <div className="row-t">{r.route}</div>
+                <div className="row-s">
+                  {r.count} 单 · 单均 {money(r.perTrip, true)}
+                  {r.km > 0 ? ` · 每公里 ${moneyPerKm(r.net / r.km)}` : ''}
+                </div>
+              </div>
+              <div className={`row-n ${r.net < 0 ? 'neg' : 'pos'}`}>{money(r.net, true)}</div>
+            </div>
+          ))}
+        </section>
+      )}
+
+      {/* ---------- 明细 ---------- */}
+      <section className="ana">
+        <div className="list-hd">
+          明细<span className="list-n">{rows.length} 单</span>
+        </div>
+        {books === null ? (
+          <div className="empty">读取中…</div>
+        ) : rows.length === 0 ? (
+          <div className="empty">这一屏还没有账目</div>
+        ) : (
+          rows.map(b => {
+            const net = netOf(b);
+            return (
+              <div className="row" key={b.id}>
+                <div className="row-l">
+                  <div className="row-t">
+                    {b.from} → {b.to}
+                  </div>
+                  <div className="row-s">
+                    {dayLabel(b.ts)} · {clsOf(b)}
+                    {b.km ? ` · ${b.km} km` : ''}
+                  </div>
+                </div>
+                <div className="row-r">
+                  <div className={`row-n ${net < 0 ? 'neg' : 'pos'}`}>{money(net, net !== 0)}</div>
+                  <button className="row-x" onClick={() => del(b.id)} aria-label="删除这一单">
+                    删
+                  </button>
+                </div>
+              </div>
+            );
+          })
+        )}
+      </section>
+
+      <button className="btn-p btn-lg" onClick={() => navigate('/record')}>
+        记一单
+      </button>
+
+      <div className="links">
+        <button onClick={() => window.print()}>打印 / 存 PDF</button>
+        <span>·</span>
+        <button onClick={() => api.exportBooksHtml()}>导出报表</button>
+        <span>·</span>
+        <button onClick={() => api.exportBooksCsv()}>导出 CSV</button>
+      </div>
+
+      {err && <div className="tip">读取失败：{err}（确认后端已启动）</div>}
+      {toast && <div className="tip">{toast}</div>}
     </div>
   );
 }

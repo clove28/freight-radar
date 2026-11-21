@@ -31,6 +31,23 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const WEB_DIST = path.resolve(__dirname, '../../web/dist');
 
 /**
+ * 记账可选数字字段：没传 / 不是数字 / 为 0 时保持 undefined，
+ * 避免「旧数据缺字段」被静默写成 0（0 会让成本结构分析失真）。
+ */
+function optNum(v: unknown): number | undefined {
+  if (v === undefined || v === null) return undefined;
+  const n = Number(v);
+  return Number.isFinite(n) && n !== 0 ? n : undefined;
+}
+
+/** 燃料类型白名单：脏数据不许进分析（单位不同，混进来就是错账） */
+const FUEL_TYPES = ['diesel', 'gasoline', 'lng', 'cng', 'ev', 'ev_swap'] as const;
+
+function isFuelType(v: unknown): v is (typeof FUEL_TYPES)[number] {
+  return typeof v === 'string' && (FUEL_TYPES as readonly string[]).includes(v);
+}
+
+/**
  * 组装应用（不自动 listen，便于测试注入）。
  * @param services 可选：自定义服务（测试注入）
  * @param env 环境变量（PERSIST / DATA_DIR / AMAP_KEY / CARGO_SOURCE）
@@ -585,6 +602,17 @@ export function createApp(
         other: Number(b.other) || 0,
         greenSave: Number(b.greenSave) || 0,
         note: String(b.note ?? ''),
+        // P-03：货类（账本按货类筛选/汇总用）
+        cls: b.cls ? String(b.cls) : undefined,
+        // P-04：分析用的结构化字段（回程 / 等待 / 单程里程 / 固定成本）
+        oneWayKm: optNum(b.oneWayKm),
+        backhaul: b.backhaul === 'loaded' ? 'loaded' : b.backhaul === 'empty' ? 'empty' : undefined,
+        backFee: optNum(b.backFee),
+        waitHours: optNum(b.waitHours),
+        fixedCost: optNum(b.fixedCost),
+        // P-05：燃料类型与本次实际单价（气价/油价/电价按单记，分析才准）
+        fuelType: isFuelType(b.fuelType) ? b.fuelType : undefined,
+        energyPrice: optNum(b.energyPrice),
         // P11：里程字段（统计/每公里收益用真实值）
         km: b.km !== undefined && b.km !== null && b.km !== 0 ? Number(b.km) : undefined,
       };
@@ -666,6 +694,17 @@ export function createApp(
         other: Number(b.other) || 0,
         greenSave: Number(b.greenSave) || 0,
         note: String(b.note ?? ''),
+        // P-03：货类（账本按货类筛选/汇总用）
+        cls: b.cls ? String(b.cls) : undefined,
+        // P-04：分析用的结构化字段（回程 / 等待 / 单程里程 / 固定成本）
+        oneWayKm: optNum(b.oneWayKm),
+        backhaul: b.backhaul === 'loaded' ? 'loaded' : b.backhaul === 'empty' ? 'empty' : undefined,
+        backFee: optNum(b.backFee),
+        waitHours: optNum(b.waitHours),
+        fixedCost: optNum(b.fixedCost),
+        // P-05：燃料类型与本次实际单价（气价/油价/电价按单记，分析才准）
+        fuelType: isFuelType(b.fuelType) ? b.fuelType : undefined,
+        energyPrice: optNum(b.energyPrice),
         km: b.km !== undefined && b.km !== null && b.km !== 0 ? Number(b.km) : undefined,
       };
       const updated = await reposFinal.book.update(id, patch);
@@ -688,6 +727,89 @@ export function createApp(
         return;
       }
       await reposFinal.book.remove(id);
+      res.json({ ok: true });
+    } catch (e) {
+      res.status(500).json({ error: (e as Error).message });
+    }
+  });
+
+  // ==========================================================
+  // P-05 路上生活账：住宿 / 吃饭 / 买菜 / 水果 / 烟 / 药 / 通讯 / 停车 / 维修 / 罚款
+  // 真实到手 = 货运净收益 − 生活支出；生活账只记「花」，不参与货运金额计算。
+  // ==========================================================
+
+  // 生活账列表：GET /api/life
+  app.get('/api/life', async (_req: Request, res: Response) => {
+    try {
+      res.json(await reposFinal.life.listAll());
+    } catch (e) {
+      res.status(500).json({ error: (e as Error).message });
+    }
+  });
+
+  // 记一笔生活开销：POST /api/life { category, amount, note?, place?, ts?, voiceText? }
+  app.post('/api/life', async (req: Request, res: Response) => {
+    try {
+      const b = req.body as Partial<import('../core/types.js').LifeEntry>;
+      const category = String(b.category ?? '').trim();
+      const amount = Number(b.amount) || 0;
+      if (!category) {
+        res.status(400).json({ error: '缺少分类' });
+        return;
+      }
+      if (!(amount > 0)) {
+        res.status(400).json({ error: '金额必须大于 0' });
+        return;
+      }
+      const entry: import('../core/types.js').LifeEntry = {
+        id: `L${Date.now().toString(36)}${Math.floor(Math.random() * 1000)}`,
+        ts: b.ts !== undefined && b.ts !== null ? Number(b.ts) : Date.now(),
+        category,
+        amount: Math.round(amount * 100) / 100,
+        note: b.note ? String(b.note) : undefined,
+        place: b.place ? String(b.place) : undefined,
+        voiceText: b.voiceText ? String(b.voiceText) : undefined,
+      };
+      await reposFinal.life.add(entry);
+      res.status(201).json(entry);
+    } catch (e) {
+      res.status(500).json({ error: (e as Error).message });
+    }
+  });
+
+  // 改一笔生活账：PATCH /api/life/:id
+  app.patch('/api/life/:id', async (req: Request, res: Response) => {
+    try {
+      const id = req.params.id;
+      if (!id) {
+        res.status(400).json({ error: '缺少 id' });
+        return;
+      }
+      const patch = req.body as Partial<import('../core/types.js').LifeEntry>;
+      if (patch.amount !== undefined && !(Number(patch.amount) > 0)) {
+        res.status(400).json({ error: '金额必须大于 0' });
+        return;
+      }
+      const updated = await reposFinal.life.update(id, patch);
+      if (!updated) {
+        res.status(404).json({ error: '这笔开销不存在' });
+        return;
+      }
+      res.json(updated);
+    } catch (e) {
+      res.status(500).json({ error: (e as Error).message });
+    }
+  });
+
+  // 删一笔生活账：DELETE /api/life/:id
+  app.delete('/api/life/:id', async (req: Request, res: Response) => {
+    try {
+      const id = req.params.id;
+      if (!id) {
+        res.status(400).json({ error: '缺少 id' });
+        return;
+      }
+      await reposFinal.life.remove(id);
       res.json({ ok: true });
     } catch (e) {
       res.status(500).json({ error: (e as Error).message });

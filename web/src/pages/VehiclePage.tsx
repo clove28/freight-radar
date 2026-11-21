@@ -1,52 +1,95 @@
 /**
- * 我的车辆（车型档案）
+ * 我的车辆 —— 只登记「会影响算账」的字段，两段共 8 项（P-02）
  *
- * 展示并允许编辑：车型/长度/载重/百公里油耗/油价/当前地点/回程基地/常跑路线/最低接受收益。
- * 保存后调用 PUT /api/vehicle，后续所有计算用新档案。
+ * 车（4）：车长 / 轴数 / 燃料 / 百公里耗
+ * 钱（4）：月供 / 保险 / 保养轮胎 / 年行驶里程
+ *
+ * 三条规则：
+ *   1. 选车长、轴数、燃料时自动带出默认值，司机只改不对的
+ *   2. 先填「车」4 项就能记账，「钱」4 项后补
+ *   3. 填完能算出「每公里固定成本」—— 这是整个分析的地基，也是司机自己不知道的数
+ *
+ * 页面只有一个主按钮（保存）。账号、常跑路线、底线偏好收在「更多设置」里。
  */
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
 import type { DriverAccount, DriverPrefs, SavedRoute, Vehicle } from '../api/types';
-import { ErrorState, Loading } from '../components/ui';
-
-type State = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; v: Vehicle };
+import {
+  AXIS_OPTIONS,
+  AXIS_TOLL_RATE,
+  FUEL_DEFAULTS,
+  TRUCK_LENGTHS,
+  fixedPerKmFrom,
+  money,
+  moneyPerKm,
+} from '../lib/costModel';
 
 const EMPTY_PREFS: DriverPrefs = { minPerKm: null, minNetIncome: null, maxKm: null, preferredStrategy: null };
 
+/** 车长选项：label 同时是车型名（与货源车型字符串包含匹配，别改成"13m"） */
+const TRUCK_OPTIONS = [
+  { len: 4.2, label: '4.2米厢货' },
+  { len: 6.8, label: '6.8米中卡' },
+  { len: 9.6, label: '9.6米高栏' },
+  { len: 13, label: '13米高栏' },
+  { len: 17.5, label: '17.5米平板' },
+];
+
+/** 从车型名（"13米高栏"）反推车长，档案里没有 truckLen 时用 */
+function lenOfTruck(truck: string): number {
+  const m = String(truck || '').match(/(\d+(?:\.\d+)?)\s*米/);
+  const n = m ? Number(m[1]) : NaN;
+  return (TRUCK_LENGTHS as readonly number[]).includes(n) ? n : 13;
+}
+
+function num(s: string): number {
+  const n = Number(s);
+  return Number.isFinite(n) ? n : 0;
+}
+
 export default function VehiclePage() {
-  const [state, setState] = useState<State>({ status: 'loading' });
+  const navigate = useNavigate();
+  const [v, setV] = useState<Vehicle | null>(null);
+  const [prefs, setPrefs] = useState<DriverPrefs>(EMPTY_PREFS);
+  const [homeDraft, setHomeDraft] = useState('');
+  const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [errMsg, setErrMsg] = useState('');
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState('');
-  const navigate = useNavigate();
-  // 登录态（P7）
+
+  // 更多设置：账号
   const [token, setToken] = useState<string>(() => localStorage.getItem('fr_token') ?? '');
   const [loggedIn, setLoggedIn] = useState<DriverAccount | null>(null);
-  // 新增常跑路线的草稿
-  const [rtFrom, setRtFrom] = useState('');
-  const [rtTo, setRtTo] = useState('');
-  // 回程城市草稿（逗号分隔）
-  const [homeDraft, setHomeDraft] = useState('');
-  // 底线偏好（P2）
-  const [prefs, setPrefs] = useState<DriverPrefs>(EMPTY_PREFS);
-  // 多司机（P6）
   const [drivers, setDrivers] = useState<DriverAccount[]>([]);
   const [currentDriver, setCurrentDriver] = useState<DriverAccount | null>(null);
   const [driverErr, setDriverErr] = useState('');
   const [newDriverName, setNewDriverName] = useState('');
+  // 更多设置：常跑路线
+  const [rtFrom, setRtFrom] = useState('');
+  const [rtTo, setRtTo] = useState('');
+
+  const flash = (msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast(''), 2500);
+  };
 
   const load = () => {
-    setState({ status: 'loading' });
+    setState('loading');
     api
       .getVehicle()
-      .then(v => {
-        setState({ status: 'ready', v });
-        setHomeDraft(v.homeCities.join('、'));
+      .then(vehicle => {
+        setV(vehicle);
+        setHomeDraft(vehicle.homeCities.join('、'));
+        setState('ready');
       })
-      .catch(e => setState({ status: 'error', message: (e as Error).message }));
+      .catch(e => {
+        setErrMsg((e as Error).message);
+        setState('error');
+      });
     api
       .getPrefs()
-      .then(p => setPrefs(p))
+      .then(setPrefs)
       .catch(() => setPrefs(EMPTY_PREFS));
     api
       .listDrivers()
@@ -56,7 +99,6 @@ export default function VehiclePage() {
         if (r.error) setDriverErr(r.error);
       })
       .catch(() => setDriverErr('司机账号需 SQLite 模式（PERSIST=sqlite）'));
-    // P7：校验本地 token 是否仍有效
     if (token) {
       api
         .me(token)
@@ -69,17 +111,75 @@ export default function VehiclePage() {
     }
   };
 
-  // P7 登录 / 登出
+  useEffect(load, []);
+
+  const patch = (p: Partial<Vehicle>) => setV(cur => (cur ? { ...cur, ...p } : cur));
+
+  /** 车长：同时把车型名改成对应标签，保证和货源车型能匹配上 */
+  const pickLen = (len: number) => {
+    const opt = TRUCK_OPTIONS.find(t => t.len === len);
+    patch({ truckLen: len, truck: opt ? opt.label : `${len}米` });
+  };
+
+  /** 轴数：高速按轴收费，路费系数跟着走 */
+  const pickAxis = (axis: number) => {
+    const rate = AXIS_TOLL_RATE[axis];
+    patch(rate ? { axis, tollPerKm: rate } : { axis });
+  };
+
+  /** 燃料：燃料单价与百公里耗带默认值 */
+  const pickFuel = (fuelType: keyof typeof FUEL_DEFAULTS) => {
+    const d = FUEL_DEFAULTS[fuelType];
+    patch({ fuelType, fuelPrice: d.price, fuelPer100km: d.per100 });
+  };
+
+  const addRoute = () => {
+    if (!v) return;
+    const a = rtFrom.trim();
+    const b = rtTo.trim();
+    if (!a || !b) return;
+    const route: SavedRoute = { id: `r${Date.now() % 100000}`, from: a, to: b };
+    patch({ routes: [...v.routes, route] });
+    setRtFrom('');
+    setRtTo('');
+  };
+
+  const delRoute = (id: string) => {
+    if (!v) return;
+    patch({ routes: v.routes.filter(r => r.id !== id) });
+  };
+
+  const save = () => {
+    if (!v) return;
+    setSaving(true);
+    Promise.all([
+      api.updateVehicle({
+        ...v,
+        homeCities: homeDraft
+          .split(/[、,，]/)
+          .map(s => s.trim())
+          .filter(Boolean),
+      }),
+      api.updatePrefs(prefs),
+    ])
+      .then(([vehicle]) => {
+        setV(vehicle);
+        setHomeDraft(vehicle.homeCities.join('、'));
+        flash('已保存，算账按新档案走');
+      })
+      .catch(e => flash(`保存失败：${(e as Error).message}`))
+      .finally(() => setSaving(false));
+  };
+
+  // P7 登录 / 登出（收在更多设置里）
   const doLogout = () => {
     if (token) api.logout(token).catch(() => {});
     localStorage.removeItem('fr_token');
     setToken('');
     setLoggedIn(null);
-    setToast('已退出登录');
-    setTimeout(() => setToast(''), 2500);
+    flash('已退出登录');
   };
 
-  // P6 多司机
   const createDriver = () => {
     const name = newDriverName.trim();
     if (!name) return;
@@ -88,10 +188,9 @@ export default function VehiclePage() {
       .then(d => {
         setDrivers(prev => [...prev, d]);
         setNewDriverName('');
-        setToast(`已创建司机「${d.name}」`);
-        setTimeout(() => setToast(''), 2500);
+        flash(`已创建司机「${d.name}」`);
       })
-      .catch(e => setToast(`创建失败：${(e as Error).message}`));
+      .catch(e => flash(`创建失败：${(e as Error).message}`));
   };
 
   const switchDriver = (id: string) => {
@@ -99,263 +198,274 @@ export default function VehiclePage() {
       .switchDriver(id)
       .then(d => {
         setCurrentDriver(d);
-        setToast(`已切换到「${d.name}」，车辆档案与偏好已隔离`);
-        setTimeout(() => setToast(''), 2500);
-        // 重新加载当前司机的车辆与偏好
+        flash(`已切换到「${d.name}」`);
         load();
       })
-      .catch(e => setToast(`切换失败：${(e as Error).message}`));
+      .catch(e => flash(`切换失败：${(e as Error).message}`));
   };
 
-  useEffect(load, []);
+  if (state === 'loading') return <div className="screen"><div className="empty">正在读取车辆档案…</div></div>;
+  if (state === 'error') {
+    return (
+      <div className="screen">
+        <div className="empty">读取失败：{errMsg}</div>
+        <button className="btn-p" onClick={load}>重试</button>
+      </div>
+    );
+  }
+  if (!v) return null;
 
-  const patch = (p: Partial<Vehicle>) => {
-    if (state.status !== 'ready') return;
-    setState({ status: 'ready', v: { ...state.v, ...p } });
-  };
-
-  const addRoute = () => {
-    if (state.status !== 'ready') return;
-    const a = rtFrom.trim();
-    const b = rtTo.trim();
-    if (!a || !b) return;
-    const route: SavedRoute = { id: `r${Date.now() % 100000}`, from: a, to: b };
-    patch({ routes: [...state.v.routes, route] });
-    setRtFrom('');
-    setRtTo('');
-  };
-
-  const delRoute = (id: string) => {
-    if (state.status !== 'ready') return;
-    patch({ routes: state.v.routes.filter(r => r.id !== id) });
-  };
-
-  const save = () => {
-    if (state.status !== 'ready') return;
-    setSaving(true);
-    Promise.all([
-      api.updateVehicle({
-        ...state.v,
-        homeCities: homeDraft
-          .split(/[、,，]/)
-          .map(s => s.trim())
-          .filter(Boolean),
-      }),
-      api.updatePrefs(prefs),
-    ])
-      .then(([v]) => {
-        setState({ status: 'ready', v });
-        setHomeDraft(v.homeCities.join('、'));
-        setToast('已保存，后续计算将使用新档案与底线');
-        setTimeout(() => setToast(''), 2500);
-      })
-      .catch(e => setToast(`保存失败：${(e as Error).message}`))
-      .finally(() => setSaving(false));
-  };
-
-  if (state.status === 'loading') return <Loading text="正在读取车辆档案…" />;
-  if (state.status === 'error') return <ErrorState message={state.message} onRetry={load} />;
-
-  const v = state.v;
+  const len = v.truckLen ?? lenOfTruck(v.truck);
+  const fuelType = v.fuelType ?? 'diesel';
+  const fuel = FUEL_DEFAULTS[fuelType];
+  const fixedPerKm = fixedPerKmFrom(v);
+  const yearFixed = (v.monthlyPayment ?? 0) * 12 + (v.insurancePerYear ?? 0) + (v.maintPerYear ?? 0);
 
   return (
-    <div>
-      <header className="topbar">
-        <div className="brand">
-          <div className="logo">🚛</div>
-          <div>
-            <div className="bname">我的车辆</div>
-            <div className="bsub">{v.plate} · 所有成本按此计算</div>
-          </div>
-        </div>
+    <div className="screen">
+      <header className="hd">
+        <div className="hd-t">我的车</div>
+        <div className="hd-s">{v.plate} · 所有账都按这台车算</div>
       </header>
 
-      {/* P6 多司机账号 */}
-      <div className="sec-hd">👥 司机账号{currentDriver ? `（当前：${currentDriver.name}）` : ''}</div>
-      <div className="card">
-        {/* P7 登录态 */}
-        <div
-          style={{
-            display: 'flex', alignItems: 'center', gap: 8, padding: '9px 12px', borderRadius: 10, marginBottom: 12,
-            background: loggedIn ? 'rgba(22,163,74,.07)' : 'rgba(249,115,22,.07)',
-            border: `1px solid ${loggedIn ? 'rgba(22,163,74,.3)' : 'rgba(249,115,22,.3)'}`,
-          }}
-        >
-          <span style={{ fontSize: 18 }}>{loggedIn ? '🔓' : '🔒'}</span>
-          <div style={{ flex: 1, fontSize: 13 }}>
-            {loggedIn ? (
-              <>已登录：<b>{loggedIn.name}</b>（数据归属该账号）</>
-            ) : (
-              <>未登录。登录后司机账号才带密码保护</>
-            )}
+      <section className="list">
+        <div className="list-hd">车（4 项）</div>
+
+        <div className="field">
+          <label>车长</label>
+          <select className="inp" value={len} onChange={e => pickLen(Number(e.target.value))}>
+            {TRUCK_OPTIONS.map(t => (
+              <option key={t.len} value={t.len}>
+                {t.label}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="field">
+          <label>轴数</label>
+          <div className="seg seg-3">
+            {AXIS_OPTIONS.map(a => (
+              <button key={a} className={`seg-b ${v.axis === a ? 'on' : ''}`} onClick={() => pickAxis(a)}>
+                {a} 轴
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="field">
+          <label>燃料</label>
+          <div className="seg seg-3">
+            {(Object.keys(FUEL_DEFAULTS) as Array<keyof typeof FUEL_DEFAULTS>).map(t => (
+              <button key={t} className={`seg-b ${fuelType === t ? 'on' : ''}`} onClick={() => pickFuel(t)}>
+                {FUEL_DEFAULTS[t].label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="field">
+          <label>百公里耗</label>
+          <div className="inp-row">
+            <input
+              className="inp num"
+              inputMode="decimal"
+              value={v.fuelPer100km || ''}
+              onChange={e => patch({ fuelPer100km: num(e.target.value) })}
+            />
+            <span className="unit">{fuel.unit}/100km</span>
+          </div>
+        </div>
+      </section>
+
+      <section className="list">
+        <div className="list-hd">钱（4 项）</div>
+
+        <div className="field">
+          <label>月供</label>
+          <div className="inp-row">
+            <input
+              className="inp num"
+              inputMode="decimal"
+              value={v.monthlyPayment ?? ''}
+              onChange={e => patch({ monthlyPayment: num(e.target.value) })}
+              placeholder="元/月"
+            />
+            <span className="unit">元/月</span>
+          </div>
+        </div>
+
+        <div className="field">
+          <label>保险</label>
+          <div className="inp-row">
+            <input
+              className="inp num"
+              inputMode="decimal"
+              value={v.insurancePerYear ?? ''}
+              onChange={e => patch({ insurancePerYear: num(e.target.value) })}
+              placeholder="元/年"
+            />
+            <span className="unit">元/年</span>
+          </div>
+        </div>
+
+        <div className="field">
+          <label>保养轮胎</label>
+          <div className="inp-row">
+            <input
+              className="inp num"
+              inputMode="decimal"
+              value={v.maintPerYear ?? ''}
+              onChange={e => patch({ maintPerYear: num(e.target.value) })}
+              placeholder="元/年"
+            />
+            <span className="unit">元/年</span>
+          </div>
+        </div>
+
+        <div className="field">
+          <label>年行驶</label>
+          <div className="inp-row">
+            <input
+              className="inp num"
+              inputMode="decimal"
+              value={v.annualKm ?? ''}
+              onChange={e => patch({ annualKm: num(e.target.value) })}
+              placeholder="万公里"
+            />
+            <span className="unit">万公里</span>
+          </div>
+        </div>
+      </section>
+
+      <section className="fc">
+        <div className="fc-label">每公里固定成本</div>
+        <div className="fc-num">{moneyPerKm(fixedPerKm)}</div>
+        <div className="fc-sub">
+          一年 {money(yearFixed)}（月供 {money((v.monthlyPayment ?? 0) * 12)} + 保险 {money(v.insurancePerYear ?? 0)} + 保养{' '}
+          {money(v.maintPerYear ?? 0)}）÷ {v.annualKm ?? 0} 万公里
+        </div>
+      </section>
+
+      <button className="btn-p btn-lg" onClick={save} disabled={saving}>
+        {saving ? '保存中…' : '保存车辆档案'}
+      </button>
+
+      <details className="more">
+        <summary>更多设置</summary>
+
+        <div className="list-hd">位置</div>
+        <div className="field">
+          <label>当前城市</label>
+          <input className="inp" value={v.currentCity} onChange={e => patch({ currentCity: e.target.value })} />
+        </div>
+        <div className="field">
+          <label>回程基地</label>
+          <input
+            className="inp"
+            value={homeDraft}
+            onChange={e => setHomeDraft(e.target.value)}
+            placeholder="顿号分隔，如：临汾、太原"
+          />
+        </div>
+
+        <div className="list-hd">常跑路线</div>
+        {v.routes.length === 0 && <div className="empty">还没有常跑路线</div>}
+        {v.routes.map(r => (
+          <div className="row" key={r.id}>
+            <div className="row-l">
+              <div className="row-t">
+                {r.from} → {r.to}
+              </div>
+            </div>
+            <button className="row-x" onClick={() => delRoute(r.id)}>
+              删
+            </button>
+          </div>
+        ))}
+        <div className="two" style={{ marginTop: 8 }}>
+          <input className="inp" placeholder="出发城市" value={rtFrom} onChange={e => setRtFrom(e.target.value)} />
+          <input className="inp" placeholder="目的城市" value={rtTo} onChange={e => setRtTo(e.target.value)} />
+        </div>
+        <button className="btn-g" style={{ marginTop: 8 }} onClick={addRoute}>
+          加一条常跑路线
+        </button>
+
+        <div className="list-hd">我的底线</div>
+        <div className="two">
+          <input
+            className="inp num"
+            inputMode="decimal"
+            placeholder="每公里最低净收益（元）"
+            value={prefs.minPerKm ?? ''}
+            onChange={e => setPrefs({ ...prefs, minPerKm: e.target.value === '' ? null : Number(e.target.value) })}
+          />
+          <input
+            className="inp num"
+            inputMode="decimal"
+            placeholder="单趟最低净收益（元）"
+            value={prefs.minNetIncome ?? ''}
+            onChange={e => setPrefs({ ...prefs, minNetIncome: e.target.value === '' ? null : Number(e.target.value) })}
+          />
+        </div>
+        <div className="two" style={{ marginTop: 8 }}>
+          <input
+            className="inp num"
+            inputMode="decimal"
+            placeholder="最多运距（公里，留空不限）"
+            value={prefs.maxKm ?? ''}
+            onChange={e => setPrefs({ ...prefs, maxKm: e.target.value === '' ? null : Number(e.target.value) })}
+          />
+          <button className="btn-g" onClick={() => navigate('/credits')}>
+            货主信用
+          </button>
+        </div>
+
+        <div className="list-hd">账号{currentDriver ? `（当前：${currentDriver.name}）` : ''}</div>
+        <div className="row">
+          <div className="row-l">
+            <div className="row-t">{loggedIn ? `已登录：${loggedIn.name}` : '未登录'}</div>
+            <div className="row-s">{loggedIn ? '数据归属该账号' : '登录后账号才带密码保护'}</div>
           </div>
           {loggedIn ? (
-            <button className="btn-g" style={{ width: 'auto', padding: '5px 14px', fontSize: 12 }} onClick={doLogout}>
+            <button className="row-x" onClick={doLogout}>
               退出
             </button>
           ) : (
-            <button className="btn-p" style={{ width: 'auto', padding: '5px 16px', fontSize: 12 }} onClick={() => navigate('/login')}>
+            <button className="row-x" onClick={() => navigate('/login')}>
               去登录
             </button>
           )}
         </div>
-        {driverErr && (
-          <div style={{ fontSize: 12, color: '#8a8a90', marginBottom: 8 }}>{driverErr}</div>
-        )}
+        {driverErr && <div className="tip">{driverErr}</div>}
         {drivers.length > 0 && (
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 10 }}>
+          <div className="chips" style={{ marginTop: 8 }}>
             {drivers.map(d => (
               <button
                 key={d.id}
+                className={`chip ${currentDriver?.id === d.id ? 'on' : ''}`}
                 onClick={() => switchDriver(d.id)}
                 disabled={currentDriver?.id === d.id}
-                style={{
-                  padding: '7px 14px', borderRadius: 10, fontSize: 13, fontWeight: 700, cursor: 'pointer',
-                  border: currentDriver?.id === d.id ? '2px solid #f97316' : '1px solid rgba(128,128,128,.3)',
-                  background: currentDriver?.id === d.id ? 'rgba(249,115,22,.1)' : '#fff',
-                  color: currentDriver?.id === d.id ? '#ea580c' : '#1c1c1e',
-                }}
               >
-                {currentDriver?.id === d.id ? '✅ ' : ''}{d.name}
+                {d.name}
               </button>
             ))}
           </div>
         )}
-        <div style={{ display: 'flex', gap: 6 }}>
+        <div className="two" style={{ marginTop: 8 }}>
           <input
-            className="inp" placeholder="新司机姓名（如：二哥）"
+            className="inp"
+            placeholder="新司机姓名（如：二哥）"
             value={newDriverName}
             onChange={e => setNewDriverName(e.target.value)}
           />
-          <button className="btn-p" style={{ width: 'auto', padding: '0 18px' }} onClick={createDriver}>
-            + 创建
+          <button className="btn-g" onClick={createDriver}>
+            新建司机
           </button>
         </div>
-        <div style={{ marginTop: 8, fontSize: 11, color: '#8a8a90' }}>
-          每个司机的车辆档案、回程城市、底线偏好相互独立（需 SQLite 模式）。
-        </div>
-      </div>
+      </details>
 
-      {/* P16 货主信用入口 */}
-      <div className="sec-hd">🛠 货主信用</div>
-      <div className="card" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-        <div style={{ flex: 1 }}>
-          <div style={{ fontSize: 14, fontWeight: 800 }}>货主信用管理</div>
-          <div style={{ fontSize: 11.5, color: '#8a8a90', marginTop: 2 }}>
-            评价靠谱货主、识别黑名单、管理避坑
-          </div>
-        </div>
-        <button className="btn-p" style={{ width: 'auto', padding: '9px 18px', fontSize: 13 }} onClick={() => navigate('/credits')}>
-          查看
-        </button>
-      </div>
-
-      {/* 车辆参数 */}
-      <div className="sec-hd">车辆参数</div>
-      <div className="card" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-        <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-          <span style={{ fontSize: 11, color: '#8a8a90' }}>车型</span>
-          <input className="inp" value={v.truck} onChange={e => patch({ truck: e.target.value })} />
-        </label>
-        <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-          <span style={{ fontSize: 11, color: '#8a8a90' }}>核定载重（吨）</span>
-          <input className="inp" type="number" value={v.maxLoad} onChange={e => patch({ maxLoad: Number(e.target.value) || 0 })} />
-        </label>
-        <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-          <span style={{ fontSize: 11, color: '#8a8a90' }}>百公里油耗（升）</span>
-          <input className="inp" type="number" value={v.fuelPer100km} onChange={e => patch({ fuelPer100km: Number(e.target.value) || 0 })} />
-        </label>
-        <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-          <span style={{ fontSize: 11, color: '#8a8a90' }}>当前油价（元/升）</span>
-          <input className="inp" type="number" step="0.1" value={v.fuelPrice} onChange={e => patch({ fuelPrice: Number(e.target.value) || 0 })} />
-        </label>
-        <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-          <span style={{ fontSize: 11, color: '#8a8a90' }}>高速费系数（元/km）</span>
-          <input className="inp" type="number" step="0.1" value={v.tollPerKm} onChange={e => patch({ tollPerKm: Number(e.target.value) || 0 })} />
-        </label>
-        <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-          <span style={{ fontSize: 11, color: '#8a8a90' }}>其他杂费（元/趟）</span>
-          <input className="inp" type="number" value={v.otherCostPerTrip} onChange={e => patch({ otherCostPerTrip: Number(e.target.value) || 0 })} />
-        </label>
-      </div>
-
-      {/* 当前位置与回程基地 */}
-      <div className="sec-hd">位置</div>
-      <div className="card">
-        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 10 }}>
-          <span style={{ fontSize: 11, color: '#8a8a90' }}>当前所在城市</span>
-          <input className="inp" value={v.currentCity} onChange={e => patch({ currentCity: e.target.value })} />
-        </label>
-        <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-          <span style={{ fontSize: 11, color: '#8a8a90' }}>回程基地城市（用顿号分隔，多选）</span>
-          <input className="inp" value={homeDraft} onChange={e => setHomeDraft(e.target.value)} />
-        </label>
-      </div>
-
-      {/* 常跑路线 */}
-      <div className="sec-hd">常跑路线</div>
-      <div className="card">
-        {v.routes.length === 0 && (
-          <div style={{ fontSize: 12, color: '#8a8a90', marginBottom: 8 }}>还没有常跑路线，加上后会更懂你</div>
-        )}
-        {v.routes.map(r => (
-          <div key={r.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '7px 0', borderBottom: '1px solid rgba(128,128,128,.08)' }}>
-            <span style={{ flex: 1, fontWeight: 700 }}>🛤️ {r.from} → {r.to}</span>
-            <button className="btn-g" style={{ width: 'auto', padding: '5px 14px', fontSize: 12 }} onClick={() => delRoute(r.id)}>删除</button>
-          </div>
-        ))}
-        <div style={{ display: 'flex', gap: 6, marginTop: 10 }}>
-          <input className="inp" placeholder="出发城市" value={rtFrom} onChange={e => setRtFrom(e.target.value)} />
-          <input className="inp" placeholder="目的城市" value={rtTo} onChange={e => setRtTo(e.target.value)} />
-          <button className="btn-p" style={{ width: 'auto', padding: '0 16px' }} onClick={addRoute}>+</button>
-        </div>
-      </div>
-
-      {/* 我的底线（P2：AI 助手/大厅默认过滤） */}
-      <div className="sec-hd">我的底线</div>
-      <div className="card">
-        <div className="two">
-          <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <span style={{ fontSize: 11, color: '#8a8a90' }}>每公里最低净收益（元）</span>
-            <input
-              className="inp" type="number" step="0.1" placeholder="如 3"
-              value={prefs.minPerKm ?? ''}
-              onChange={e => setPrefs({ ...prefs, minPerKm: e.target.value === '' ? null : Number(e.target.value) })}
-            />
-          </label>
-          <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <span style={{ fontSize: 11, color: '#8a8a90' }}>单趟最低净收益（元）</span>
-            <input
-              className="inp" type="number" placeholder="如 3000"
-              value={prefs.minNetIncome ?? ''}
-              onChange={e => setPrefs({ ...prefs, minNetIncome: e.target.value === '' ? null : Number(e.target.value) })}
-            />
-          </label>
-        </div>
-        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 8 }}>
-          <span style={{ fontSize: 11, color: '#8a8a90' }}>最多运距（公里，留空不限）</span>
-          <input
-            className="inp" type="number" placeholder="如 1500"
-            value={prefs.maxKm ?? ''}
-            onChange={e => setPrefs({ ...prefs, maxKm: e.target.value === '' ? null : Number(e.target.value) })}
-          />
-        </label>
-        <div style={{ marginTop: 8, fontSize: 11, color: '#8a8a90' }}>
-          低于底线的单会在货源大厅与 AI 助手中自动过滤。
-        </div>
-      </div>
-
-      {toast && (
-        <div style={{ margin: '0 12px 10px', padding: 10, borderRadius: 10, background: 'rgba(22,163,74,.1)', color: '#16a34a', fontSize: 13, textAlign: 'center' }}>
-          {toast}
-        </div>
-      )}
-
-      <div style={{ margin: '0 12px 20px' }}>
-        <button className="btn-p" onClick={save} disabled={saving}>
-          {saving ? '保存中…' : '💾 保存车辆档案'}
-        </button>
-      </div>
+      {toast && <div className="tip">{toast}</div>}
     </div>
   );
 }

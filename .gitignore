@@ -3,7 +3,7 @@ dist/
 *.tsbuildinfo
 *.log
 .DS_Store
-# 持久化数据
-data/
+# 持久化数据（只忽略仓库根目录的 data/，不要误伤 src/data/ 数据层）
+/data/
 .env
 .trash_backup/

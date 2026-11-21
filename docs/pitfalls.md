@@ -112,3 +112,10 @@
   - 处理：2026-10-29 删除 Gitee `master`；GitHub 用 `git push --force-with-lease origin main` 镜像到同一历史，旧 GitHub 历史保存在本地 `backup/github-main` 分支。
   - 规则：**Gitee `main` 是唯一 SSOT**；GitHub 只读镜像，不要往 GitHub 分支提交；镜像用 force-with-lease，别用普通 merge 造双根。
   - 反例：简历贴 GitHub 会看到两个月前的旧代码。
+
+- **`.gitignore` 的 `data/` 把整个 `src/data/` 数据层吞掉（2026-11-21 已修）**
+  - 现象：改 `src/data/seed.ts` 后 `git status` 不显示；`git ls-files src/data` 为空；`HEAD:src/data/seed.ts` 不存在 → 全新 clone 跑 `npx tsc --noEmit` 必然失败（仓储/seed/mock/sqlite 全缺）。
+  - 根因：`.gitignore` 写的是 `data/`（本意是仓库根目录的持久化目录），但 git 的目录模式不带前导 `/` 会匹配任意层级的 `data/`。
+  - 规则：忽略目录一律写锚定路径（`/data/`）；新增忽略项后跑 `git check-ignore -v <要跟踪的路径>` 确认没误伤源码。
+  - 反例：一直以为「历史是整包导入所以 data 层没提交」，实际是忽略规则静默吞文件。
+

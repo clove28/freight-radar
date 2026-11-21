@@ -155,6 +155,13 @@ export const api = {
     }),
   deleteBook: (id: string) =>
     request<{ ok: boolean }>(`/books/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  // P-05 路上生活账（住宿/吃饭/烟/药……）
+  listLife: () => get<import('./types').LifeEntry[]>('/life'),
+  addLife: (e: Omit<import('./types').LifeEntry, 'id'>) =>
+    post<import('./types').LifeEntry>('/life', e),
+  deleteLife: (id: string) =>
+    request<{ ok: boolean }>(`/life/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   /** 导出 CSV：直接触发浏览器下载 */
   exportBooksCsv: () => {
     const a = document.createElement('a');

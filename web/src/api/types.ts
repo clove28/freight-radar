@@ -59,6 +59,13 @@ export interface ScoredCargo {
   isRouteMatch: boolean;
 }
 
+/**
+ * 燃料类型：重卡实际就这几种，记录页/分析页都要按它走
+ * diesel 柴油 · gasoline 汽油（轻卡）· lng 液化天然气(kg) · cng 压缩天然气(m³)
+ * ev 电·充电(kWh) · ev_swap 电·换电(kWh)
+ */
+export type FuelType = 'diesel' | 'gasoline' | 'lng' | 'cng' | 'ev' | 'ev_swap';
+
 /** 车辆档案（对应后端 Vehicle） */
 export interface Vehicle {
   id: string;
@@ -72,6 +79,20 @@ export interface Vehicle {
   currentCity: string;
   homeCities: string[];
   routes: SavedRoute[];
+  /** 车长（米）：4.2 / 6.8 / 9.6 / 13 / 17.5（P-02） */
+  truckLen?: number;
+  /** 轴数：2 / 4 / 6（高速按轴收费） */
+  axis?: number;
+  /** 燃料类型 */
+  fuelType?: FuelType;
+  /** 月供（元/月） */
+  monthlyPayment?: number;
+  /** 保险（元/年） */
+  insurancePerYear?: number;
+  /** 保养 + 轮胎（元/年） */
+  maintPerYear?: number;
+  /** 年行驶里程（万公里） */
+  annualKm?: number;
 }
 
 /** 常跑路线 */
@@ -308,6 +329,54 @@ export interface BookEntry {
   greenSave: number;
   note: string;
   km?: number;
+  /** 货类（P-03：账本按货类筛选/汇总；旧数据缺失时回退到 note 首段） */
+  cls?: string;
+  /** 单程里程（公里） */
+  oneWayKm?: number;
+  /** 回程：空放 / 带货 */
+  backhaul?: 'empty' | 'loaded';
+  /** 回程运费（元，带货时才有） */
+  backFee?: number;
+  /** 装卸等待（小时） */
+  waitHours?: number;
+  /** 本单摊到的固定成本（元） */
+  fixedCost?: number;
+  /** 本单实际加注的燃料类型 */
+  fuelType?: FuelType;
+  /** 本单实际加注单价（元/L、元/kg、元/m³、元/kWh） */
+  energyPrice?: number;
+}
+
+/* ------------------------------------------------------------------
+ * 路上生活账（P-05）：住宿/吃饭/买菜/水果/烟/药/通讯/停车/维修/罚款
+ * 真实到手 = 货运净收益 − 生活支出
+ * ------------------------------------------------------------------ */
+
+export const LIFE_CATEGORIES = [
+  '住宿',
+  '餐饮',
+  '买菜做饭',
+  '水果零食',
+  '烟',
+  '药',
+  '通讯',
+  '洗车停车',
+  '维修',
+  '罚款',
+  '其他',
+] as const;
+
+export type LifeCategory = (typeof LIFE_CATEGORIES)[number];
+
+/** 一条生活开销 */
+export interface LifeEntry {
+  id: string;
+  ts: number;
+  category: string;
+  amount: number;
+  note?: string;
+  place?: string;
+  voiceText?: string;
 }
 
 /** 订单状态 */
