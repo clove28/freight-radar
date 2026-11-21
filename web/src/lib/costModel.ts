@@ -209,7 +209,7 @@ export function moneyPerKm(n: number): string {
   return `${n >= 0 ? '' : '-'}¥${Math.abs(n).toFixed(2)}/km`;
 }
 
-/** 保留两位，避免浮点尾巴 */
+/** 保留两位，避免浮点尾巴（用 toFixed 兜住 1.025 这类二进制误差，保证四舍五入） */
 export function r2(n: number): number {
-  return Math.round(n * 100) / 100;
+  return Math.round(Number((n * 100).toFixed(6))) / 100;
 }

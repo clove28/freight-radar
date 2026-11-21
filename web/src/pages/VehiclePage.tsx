@@ -228,8 +228,8 @@ export default function VehiclePage() {
         <div className="hd-s">{v.plate} · 所有账都按这台车算</div>
       </header>
 
-      <section className="list">
-        <div className="list-hd">车（4 项）</div>
+      <section className="grp">
+        <div className="grp-hd">车（4 项）</div>
 
         <div className="field">
           <label>车长</label>
@@ -278,8 +278,8 @@ export default function VehiclePage() {
         </div>
       </section>
 
-      <section className="list">
-        <div className="list-hd">钱（4 项）</div>
+      <section className="grp">
+        <div className="grp-hd">钱（4 项）</div>
 
         <div className="field">
           <label>月供</label>
@@ -339,12 +339,28 @@ export default function VehiclePage() {
       </section>
 
       <section className="fc">
-        <div className="fc-label">每公里固定成本</div>
-        <div className="fc-num">{moneyPerKm(fixedPerKm)}</div>
-        <div className="fc-sub">
-          一年 {money(yearFixed)}（月供 {money((v.monthlyPayment ?? 0) * 12)} + 保险 {money(v.insurancePerYear ?? 0)} + 保养{' '}
-          {money(v.maintPerYear ?? 0)}）÷ {v.annualKm ?? 0} 万公里
+        <div className="fc-label">每公里固定成本 · 怎么算出来的</div>
+        <div className="fc-formula">
+          <div className="fc-row">
+            <span>月供 {money(v.monthlyPayment ?? 0)} × 12</span>
+            <b>{money((v.monthlyPayment ?? 0) * 12)}</b>
+          </div>
+          <div className="fc-row">
+            <span>保险（一年）</span>
+            <b>{money(v.insurancePerYear ?? 0)}</b>
+          </div>
+          <div className="fc-row">
+            <span>保养 + 轮胎（一年）</span>
+            <b>{money(v.maintPerYear ?? 0)}</b>
+          </div>
+          <div className="fc-row sum">
+            <span>一年固定成本</span>
+            <b>{money(yearFixed)}</b>
+          </div>
+          <div className="fc-eq">÷ 一年行驶 {v.annualKm ?? 0} 万公里</div>
         </div>
+        <div className="fc-num">{moneyPerKm(fixedPerKm)}</div>
+        <div className="fc-sub">这钱不出发也在烧：每公里还没挣钱，固定成本已经先欠下了。</div>
       </section>
 
       <button className="btn-p btn-lg" onClick={save} disabled={saving}>

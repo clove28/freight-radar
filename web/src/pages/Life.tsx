@@ -1,17 +1,14 @@
 /**
- * 路上生活账 —— 货运单记「挣多少」，这一页记「路上花多少」
+ * 路上生活账（阶段 3 · 页面 4）
  *
- * 为什么单独记账：住宿、吃饭、买菜、烟、药这些不是小钱，
- * 一个月下来常常吃掉运费的一两成。只记货运不记生活，算出来的「赚钱」是假的。
+ * 结构：录入 → 统计 → 排名 → 明细，四块分开，层与层之间不再混在一起。
+ *  ① 录入卡（置顶、独立成卡）：金额 36px → 分类胶囊 → 备注/地点 → 记一笔
+ *  ② 统计：今日 / 本月 / 日均 + 本月对账（货运 − 生活 = 到手）
+ *  ③ 哪类最花钱
+ *  ④ 今天逐笔（可删）
  *
- * 页面结构：
- *   1. 快记：金额 → 分类 → 备注（3 步，10 秒记完）
- *   2. 今日 / 本月 / 日均
- *   3. 分类汇总（哪类最花钱）
- *   4. 最近记录（可删）
- *
- * 语音录入（说一句「今天住店八十、买药三十五」→ 自动拆成多条）留给下一版，
- * 接口已经按「一条一条落库」设计，接上语音不用改数据层。
+ * 「语音记账」只占一个明确标注「下一版」的占位按钮，不假装已实现。
+ * 分类清单、金额校验、到手口径全部保持原样。
  */
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api/client';
@@ -58,7 +55,6 @@ export default function Life() {
       .listBooks()
       .then(setBooks)
       .catch(() => setBooks([]));
-    // 位置默认带当前城市，少填一个字段
     api
       .getVehicle()
       .then(v => setPlace(prev => prev || v.currentCity || ''))
@@ -70,7 +66,6 @@ export default function Life() {
   const summary = useMemo(() => summarizeLife(life ?? []), [life]);
   const today = useMemo(() => filterToday(life ?? []), [life]);
   const month = useMemo(() => filterMonth(life ?? []), [life]);
-  // 本月真到手 = 本月货运净收益 − 本月生活支出（首页那张大数字的口径）
   const monthLife = useMemo(() => month.reduce((s, e) => s + e.amount, 0), [month]);
   /** 本月货运净收益：用来对出「本月到手」 */
   const monthFreight = useMemo(
@@ -121,8 +116,9 @@ export default function Life() {
         </div>
       </header>
 
-      {/* 快记 */}
+      {/* ---------- ① 录入 ---------- */}
       <section className="quick">
+        <div className="quick-hd">记一笔</div>
         <div className="quick-amount">
           <span className="quick-yen">¥</span>
           <input
@@ -135,67 +131,68 @@ export default function Life() {
         </div>
         <div className="cats">
           {LIFE_CATEGORIES.map(c => (
-            <button
-              key={c}
-              className={`cat ${category === c ? 'on' : ''}`}
-              onClick={() => setCategory(c)}
-            >
+            <button key={c} className={`cat ${category === c ? 'on' : ''}`} onClick={() => setCategory(c)}>
               {c}
             </button>
           ))}
         </div>
-        <div className="inp-row">
+        <input
+          className="inp"
+          placeholder="备注：买了什么（可不填）"
+          value={note}
+          onChange={e => setNote(e.target.value)}
+        />
+        <div className="inp-row" style={{ marginTop: 8 }}>
+          <span className="unit">地点</span>
           <input
             className="inp"
-            placeholder="备注：买了什么 / 在哪（可不填）"
-            value={note}
-            onChange={e => setNote(e.target.value)}
-          />
-          <input
-            className="inp place"
-            placeholder="城市"
+            placeholder="城市 / 服务区"
             value={place}
             onChange={e => setPlace(e.target.value)}
           />
         </div>
-        <button className="btn-p" style={{ marginTop: 10 }} disabled={!canSave} onClick={save}>
+        <button className="btn-p" style={{ marginTop: 12 }} disabled={!canSave} onClick={save}>
           {saving ? '保存中…' : `记一笔 · ${category}`}
+        </button>
+        <button className="btn-g" style={{ marginTop: 8 }} disabled>
+          语音记账 · 下一版
         </button>
       </section>
 
-      {/* 今日 / 本月 / 日均 */}
-      <div className="facts">
-        <div className="fact">
-          <div className="fact-l">今日</div>
-          <div className="fact-v">{money(summary.today)}</div>
+      {/* ---------- ② 统计 ---------- */}
+      <section className="grp">
+        <div className="grp-hd">统计</div>
+        <div className="facts">
+          <div className="fact">
+            <div className="fact-l">今日</div>
+            <div className="fact-v">{money(summary.today)}</div>
+          </div>
+          <div className="fact">
+            <div className="fact-l">本月</div>
+            <div className="fact-v">{money(summary.month)}</div>
+          </div>
+          <div className="fact">
+            <div className="fact-l">日均</div>
+            <div className="fact-v">{money(summary.dailyAvg)}</div>
+          </div>
         </div>
-        <div className="fact">
-          <div className="fact-l">本月</div>
-          <div className="fact-v">{money(summary.month)}</div>
+        <div className="profit" style={{ marginTop: 12 }}>
+          <div className="profit-row">
+            <span>本月货运净收益</span>
+            <b className={monthFreight < 0 ? 'neg' : ''}>{money(monthFreight, true)}</b>
+          </div>
+          <div className="profit-row">
+            <span>本月生活支出</span>
+            <b className="neg">−{money(monthLife)}</b>
+          </div>
+          <div className="profit-row total">
+            <span>本月到手</span>
+            <b className={monthFreight - monthLife < 0 ? 'neg' : 'pos'}>{money(monthFreight - monthLife, true)}</b>
+          </div>
         </div>
-        <div className="fact">
-          <div className="fact-l">日均</div>
-          <div className="fact-v">{money(summary.dailyAvg)}</div>
-        </div>
-      </div>
+      </section>
 
-      {/* 本月对账：货运 − 生活 = 到手 */}
-      <div className="profit" style={{ marginTop: 10 }}>
-        <div className="profit-row">
-          <span>本月货运净收益</span>
-          <b className={monthFreight < 0 ? 'neg' : ''}>{money(monthFreight, true)}</b>
-        </div>
-        <div className="profit-row">
-          <span>本月生活支出</span>
-          <b className="neg">−{money(monthLife)}</b>
-        </div>
-        <div className="profit-row total">
-          <span>本月到手</span>
-          <b className={monthFreight - monthLife < 0 ? 'neg' : 'pos'}>{money(monthFreight - monthLife, true)}</b>
-        </div>
-      </div>
-
-      {/* 分类汇总 */}
+      {/* ---------- ③ 哪类最花钱 ---------- */}
       <section className="ana">
         <div className="list-hd">
           哪类最花钱<span className="list-n">共 {summary.count} 笔</span>
@@ -217,7 +214,7 @@ export default function Life() {
         )}
       </section>
 
-      {/* 最近记录 */}
+      {/* ---------- ④ 今天逐笔 ---------- */}
       <section className="ana">
         <div className="list-hd">
           今天<span className="list-n">本月 ¥{fmtNum(monthLife)}</span>
@@ -251,7 +248,7 @@ export default function Life() {
       </section>
 
       <div className="tip">
-        下一步：说一句「今天住店八十、买药三十五」，自动拆成两笔记上（语音录入）——数据层已经按一条一条存好，接语音不用改结构。
+        下一步：说一句「今天住店八十、买药三十五」，自动拆成两笔记上（语音录入）。数据层已经按一条一条存好，接语音不用改结构。
       </div>
 
       {err && <div className="tip">读取失败：{err}（确认后端已启动）</div>}
