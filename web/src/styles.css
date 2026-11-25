@@ -1055,3 +1055,55 @@ body { background: var(--bg); color: var(--ink); }
   body { background: #fff !important; }
   .card { border: 1px solid #ccc !important; break-inside: avoid; }
 }
+
+/* 生活账 · 一句话/语音记账（P-06） */
+.voice {
+  margin-top: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--inset);
+}
+.voice .voice-ta {
+  min-height: 72px;
+  padding: 10px 12px;
+  font-size: var(--fs-body);
+  line-height: 1.5;
+  resize: vertical;
+}
+.voice-row { display: flex; gap: 8px; margin-top: 8px; }
+.voice-row .btn-g,
+.voice-row .btn-p {
+  flex: 1;
+  min-height: var(--tap);
+  padding: 10px 8px;
+  font-size: var(--fs-small);
+}
+.voice-tip { margin-top: 8px; font-size: var(--fs-small); color: var(--amber); }
+.voice-hint { margin-bottom: 8px; font-size: 12px; color: var(--ink-3); }
+.voice-list { margin-top: 10px; }
+.vrow {
+  display: grid;
+  grid-template-columns: 92px 76px 1fr;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.vsel,
+.vamount,
+.vnote {
+  height: 40px;
+  min-width: 0;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-s);
+  background: var(--card);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: var(--fs-small);
+  outline: none;
+}
+.vamount { text-align: right; font-variant-numeric: tabular-nums; }
+.vsel:focus,
+.vamount:focus,
+.vnote:focus { border-color: var(--brand); }
+select.vsel { appearance: none; }

@@ -379,6 +379,27 @@ export interface LifeEntry {
   voiceText?: string;
 }
 
+/** 一句话/语音解析出的一条候选（还没落库，等司机确认） */
+export interface LifeVoiceCandidate {
+  category: string;
+  amount: number;
+  note?: string;
+  /** 命中的原始片段，确认入库时写入 voiceText 留档 */
+  raw: string;
+  /** 1 = 分类+金额都命中；0.6 = 只有金额，先归「其他」 */
+  confidence: number;
+  /** 0 = 今天，-1 = 昨天，-2 = 前天 */
+  dayOffset: number;
+}
+
+/** POST /api/life/parse 的返回：只解析，不落库 */
+export interface LifeVoiceParseResult {
+  text: string;
+  items: LifeVoiceCandidate[];
+  /** 没解析出金额的片段（让用户补，不硬填） */
+  unparsed: string[];
+}
+
 /** 订单状态 */
 export type OrderStatus = 'accepted' | 'onway' | 'delivered' | 'finished';
 

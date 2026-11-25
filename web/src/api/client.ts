@@ -158,6 +158,8 @@ export const api = {
 
   // P-05 路上生活账（住宿/吃饭/烟/药……）
   listLife: () => get<import('./types').LifeEntry[]>('/life'),
+  /** 一句话/语音解析 → 候选条目（只解析，不落库） */
+  parseLife: (text: string) => post<import('./types').LifeVoiceParseResult>('/life/parse', { text }),
   addLife: (e: Omit<import('./types').LifeEntry, 'id'>) =>
     post<import('./types').LifeEntry>('/life', e),
   deleteLife: (id: string) =>

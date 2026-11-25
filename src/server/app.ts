@@ -25,6 +25,7 @@ import { createAppServices, type AppServices, type LoadSort } from './services.j
 import type { Vehicle } from '../core/types.js';
 import type { RatingLevel } from '../core/credit.js';
 import { DEFAULT_ROUTE_STRATEGY, isRouteStrategy, type RouteStrategy } from '../core/routeStrategy.js';
+import { parseLifeVoice } from '../core/lifeVoice.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 /** 前端构建产物目录（web/dist），存在则托管 */
@@ -737,6 +738,26 @@ export function createApp(
   // P-05 路上生活账：住宿 / 吃饭 / 买菜 / 水果 / 烟 / 药 / 通讯 / 停车 / 维修 / 罚款
   // 真实到手 = 货运净收益 − 生活支出；生活账只记「花」，不参与货运金额计算。
   // ==========================================================
+
+  // 一句话/语音解析（只抽取，不落库）：POST /api/life/parse { text }
+  // 规则解析 → 候选条目；司机确认后前端再逐条 POST /api/life。
+  // 红线：这里不补算金额、不写库、不联网；抽不到就返回 unparsed。
+  app.post('/api/life/parse', (req: Request, res: Response) => {
+    const text = String((req.body as { text?: unknown } | undefined)?.text ?? '').trim();
+    if (!text) {
+      res.status(400).json({ error: '缺少文本' });
+      return;
+    }
+    if (text.length > 500) {
+      res.status(400).json({ error: '一句话太长（≤500 字）' });
+      return;
+    }
+    try {
+      res.json(parseLifeVoice(text));
+    } catch (e) {
+      res.status(500).json({ error: (e as Error).message });
+    }
+  });
 
   // 生活账列表：GET /api/life
   app.get('/api/life', async (_req: Request, res: Response) => {

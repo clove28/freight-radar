@@ -7,12 +7,12 @@
  *  ③ 哪类最花钱
  *  ④ 今天逐笔（可删）
  *
- * 「语音记账」只占一个明确标注「下一版」的占位按钮，不假装已实现。
- * 分类清单、金额校验、到手口径全部保持原样。
+ * 「一句话记账」：语音或手输一句话 → 后端规则解析 → 候选卡片（分类/金额/备注）→
+ * 司机确认后逐条入库。规则只做抽取，金额不补算、LLM 不参与。
  */
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api/client';
-import type { BookEntry, LifeEntry } from '../api/types';
+import type { BookEntry, LifeEntry, LifeVoiceCandidate } from '../api/types';
 import { LIFE_CATEGORIES } from '../api/types';
 import { fmtNum, fmtPct } from '../utils/format';
 import { money } from '../lib/costModel';
@@ -55,6 +55,18 @@ function timeLabel(ts: number): string {
   return `${d.getMonth() + 1}/${d.getDate()} ${hh}:${mm}`;
 }
 
+/** Web Speech API 的最小类型（DOM lib 未带 SpeechRecognition） */
+interface SpeechRecognitionLike {
+  lang: string;
+  interimResults: boolean;
+  maxAlternatives: number;
+  onresult: ((e: { results?: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+  onerror: (() => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+}
+type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
+
 export default function Life() {
   const [life, setLife] = useState<LifeEntry[] | null>(null);
   const [books, setBooks] = useState<BookEntry[]>([]);
@@ -65,6 +77,15 @@ export default function Life() {
   const [place, setPlace] = useState('');
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState('');
+
+  // ---------- 一句话/语音记账 ----------
+  const [voiceOpen, setVoiceOpen] = useState(false);
+  const [voiceText, setVoiceText] = useState('');
+  const [voiceBusy, setVoiceBusy] = useState(false);
+  const [voiceErr, setVoiceErr] = useState('');
+  const [listening, setListening] = useState(false);
+  const [cands, setCands] = useState<LifeVoiceCandidate[] | null>(null);
+  const [savingVoice, setSavingVoice] = useState(false);
 
   const flash = (msg: string) => {
     setToast(msg);
@@ -136,6 +157,92 @@ export default function Life() {
     }
   };
 
+  const startListening = () => {
+    const w = window as unknown as {
+      SpeechRecognition?: SpeechRecognitionCtor;
+      webkitSpeechRecognition?: SpeechRecognitionCtor;
+    };
+    const Ctor = w.SpeechRecognition ?? w.webkitSpeechRecognition;
+    if (!Ctor) {
+      setVoiceErr('这个浏览器不支持语音识别，直接在下面打字也一样');
+      return;
+    }
+    try {
+      const rec = new Ctor();
+      rec.lang = 'zh-CN';
+      rec.interimResults = false;
+      rec.maxAlternatives = 1;
+      rec.onresult = e => {
+        const said = e.results?.[0]?.[0]?.transcript ?? '';
+        if (said) setVoiceText(prev => (prev ? `${prev}，${said}` : said));
+        setListening(false);
+      };
+      rec.onerror = () => {
+        setListening(false);
+        setVoiceErr('没听清，再试一次或直接打字');
+      };
+      rec.onend = () => setListening(false);
+      setVoiceErr('');
+      setListening(true);
+      rec.start();
+    } catch {
+      setListening(false);
+      setVoiceErr('语音启动失败，直接打字也行');
+    }
+  };
+
+  const parseVoice = async () => {
+    const text = voiceText.trim();
+    if (!text) return;
+    setVoiceBusy(true);
+    setVoiceErr('');
+    try {
+      const r = await api.parseLife(text);
+      setCands(r.items);
+      if (r.items.length === 0) {
+        setVoiceErr('没听出金额，换个说法试试，例如「住店八十、吃饭二十」');
+      } else if (r.unparsed.length > 0) {
+        setVoiceErr(`有 ${r.unparsed.length} 段没听出金额：${r.unparsed.join('；')}`);
+      }
+    } catch (e) {
+      setCands(null);
+      setVoiceErr(`解析失败：${(e as Error).message}`);
+    } finally {
+      setVoiceBusy(false);
+    }
+  };
+
+  const patchCand = (index: number, patch: Partial<LifeVoiceCandidate>) => {
+    setCands(prev => (prev ? prev.map((c, i) => (i === index ? { ...c, ...patch } : c)) : prev));
+  };
+
+  const saveVoice = async () => {
+    const list = (cands ?? []).filter(c => c.amount > 0);
+    if (list.length === 0) return;
+    setSavingVoice(true);
+    try {
+      for (const c of list) {
+        await api.addLife({
+          ts: Date.now() - c.dayOffset * 86_400_000,
+          category: c.category,
+          amount: Math.round(c.amount * 100) / 100,
+          note: c.note?.trim() || undefined,
+          place: place.trim() || undefined,
+          voiceText: c.raw || voiceText.trim(),
+        });
+      }
+      flash(`记上了 ${list.length} 笔`);
+      setCands(null);
+      setVoiceText('');
+      setVoiceOpen(false);
+      load();
+    } catch (e) {
+      flash(`保存失败：${(e as Error).message}`);
+    } finally {
+      setSavingVoice(false);
+    }
+  };
+
   return (
     <div className="screen">
       <header className="hd">
@@ -190,9 +297,80 @@ export default function Life() {
         <button className="btn-p" style={{ marginTop: 12 }} disabled={!canSave} onClick={save}>
           {saving ? '保存中…' : `记一笔 · ${category}`}
         </button>
-        <button className="btn-g" style={{ marginTop: 8 }} disabled>
-          语音记账 · 下一版
+        <button
+          className="btn-g"
+          style={{ marginTop: 8 }}
+          onClick={() => {
+            setVoiceOpen(v => !v);
+            setVoiceErr('');
+          }}
+        >
+          {voiceOpen ? '收起一句话记账' : '🎤 一句话记账（说一句，自动拆几笔）'}
         </button>
+        {voiceOpen && (
+          <div className="voice">
+            <textarea
+              className="inp voice-ta"
+              rows={3}
+              placeholder="例：今天住店八十、买药三十五"
+              value={voiceText}
+              onChange={e => setVoiceText(e.target.value)}
+            />
+            <div className="voice-row">
+              <button className="btn-g" onClick={startListening} disabled={listening}>
+                {listening ? '听着…' : '🎤 说话'}
+              </button>
+              <button
+                className="btn-g"
+                onClick={() => {
+                  setVoiceText('今天住店八十、买药三十五');
+                  setVoiceErr('');
+                }}
+              >
+                示例
+              </button>
+              <button className="btn-p" onClick={parseVoice} disabled={!voiceText.trim() || voiceBusy}>
+                {voiceBusy ? '解析中…' : '解析'}
+              </button>
+            </div>
+            {voiceErr && <div className="voice-tip">{voiceErr}</div>}
+            {cands && cands.length > 0 && (
+              <div className="voice-list">
+                <div className="voice-hint">核对一下，不对就改；金额只从你说的话里抽取，不补算。</div>
+                {cands.map((c, i) => (
+                  <div className="vrow" key={`${c.raw}-${i}`}>
+                    <select
+                      className="vsel"
+                      value={c.category}
+                      onChange={e => patchCand(i, { category: e.target.value })}
+                    >
+                      {LIFE_CATEGORIES.map(cat => (
+                        <option key={cat} value={cat}>
+                          {cat}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      className="vamount"
+                      inputMode="decimal"
+                      value={String(c.amount)}
+                      onChange={e => patchCand(i, { amount: Number(e.target.value) || 0 })}
+                    />
+                    <input
+                      className="vnote"
+                      placeholder={c.dayOffset === -1 ? '备注（昨天）' : c.dayOffset === -2 ? '备注（前天）' : '备注'}
+                      value={c.note ?? ''}
+                      onChange={e => patchCand(i, { note: e.target.value })}
+                    />
+                  </div>
+                ))}
+                <button className="btn-p" style={{ marginTop: 8 }} disabled={savingVoice} onClick={saveVoice}>
+                  {savingVoice ? '保存中…' : `全部记上 · ${cands.length} 笔`}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
       </section>
 
       {/* ---------- ② 统计 ---------- */}
@@ -328,7 +506,7 @@ export default function Life() {
       </section>
 
       <div className="tip">
-        下一步：说一句「今天住店八十、买药三十五」，自动拆成两笔记上（语音录入）。数据层已经按一条一条存好，接语音不用改结构。
+        说一句「今天住店八十、买药三十五」，规则会拆成候选，你确认后逐条记上；金额只由代码抽取，LLM 不参与。
       </div>
 
       {err && <div className="tip">读取失败：{err}（确认后端已启动）</div>}
