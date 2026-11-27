@@ -156,6 +156,9 @@ export const api = {
   deleteBook: (id: string) =>
     request<{ ok: boolean }>(`/books/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
+  /** 清空演示数据（账本 + 生活账；需显式 confirm，不可撤销） */
+  clearDemo: () => post<{ ok: boolean; removed: { books: number; life: number } }>('/demo/clear', { confirm: true }),
+
   // P-05 路上生活账（住宿/吃饭/烟/药……）
   listLife: () => get<import('./types').LifeEntry[]>('/life'),
   /** 一句话/语音解析 → 候选条目（只解析，不落库） */

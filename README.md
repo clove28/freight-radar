@@ -32,7 +32,7 @@
 
 - **语言**：TypeScript（严格模式，类型安全）
 - **后端**：Node.js + Express（纯业务逻辑，无 ORM 依赖）
-- **测试**：Vitest（`npm test` 28 个测试文件 / 331 个用例，覆盖成本计算/评分/过滤/AI 编排/API；
+- **测试**：Vitest（`npm test` 29 个测试文件 / 336 个用例，覆盖成本计算/评分/过滤/AI 编排/API；
   数字以 `npm test` 实际输出为准）
 - **运行**：tsx（开发热重载）；`npm run build` 可产出纯 JS
 
@@ -130,6 +130,7 @@ npm run build      # 产出 web/dist，后端自动托管
 | GET/POST | `/api/life` | 生活账：列表 / 记一笔（P-05，含 `voiceText` 留档） |
 | POST | `/api/life/parse` | 一句话/语音 → 生活账候选（只解析不落库；规则抽取金额，LLM 不参与） |
 | PATCH/DELETE | `/api/life/:id` | 改 / 删一笔生活开销（P-05） |
+| POST | `/api/demo/clear` | 清空演示数据（`{confirm:true}`；只清账本+生活账，不动车辆/偏好/账号/订单/信用） |
 | GET | `/api/export/books.csv` | 收益报表 CSV 导出（P11，司机对账，带 BOM 兼容 Excel，含每公里收益列） |
 | GET | `/api/export/books.html` | 收益报表 HTML（P15，自包含中文无损，浏览器打开即可打印/存 PDF） |
 | GET | `/api/route/strategies` | 路线策略选项（P4） |
@@ -294,6 +295,7 @@ npm test
 | `tests/round.test.ts` | 共享取整 `roundTo` / `round2`：与旧内联写法逐位等价、负数与 .5 边界 |
 | `tests/rate-limit.test.ts` | 演示环境成本闸门：单 IP 每分钟上限、全站每日上限、跨天重置、参数收敛 |
 | `tests/lifeVoice.test.ts` | 生活账一句话/语音规则解析：中文口语金额（三百五/两块五/一百零五）、多笔拆分、不补算、`/api/life/parse` 不落库 |
+| `tests/demoClear.test.ts` | 清空演示数据：无 `confirm` 拒绝、只清账本+生活账、其他数据不动、重复调用幂等、清空后 Dashboard 不 500 |
 | `tests/sqlite.integration.mjs` | SQLite 能力集成测试（`npm run test:sqlite`，Node 原生 runner） |
 
 ## 九、状态与路线图
@@ -316,6 +318,7 @@ npm test
 - [x] **P15 报表与多端**：收益报表 HTML 导出（`/api/export/books.html`，自包含中文无损，浏览器打开即可打印/存 PDF）+ 货源 API 分页（page/limit）+ AI 引擎前端徽标（🔴 DeepSeek·V4 / ⚪ 规则引擎，一眼确认接入）+ 火山方舟模型探测（发现 deepseek-v4-pro-ga-260813）+ LLM 调用日志 + 小程序云端货源模式（从后端 /api/cargos 拉真实评分货源，卡片显示净收益/每公里/评分，后端不可达自动回退本地 mock）+ LLM 省 token 模式（不带 ARK_API_KEY 即规则引擎 0 消耗）
 - [x] **P16 高德真实数据 + 货主信用管理**：高德 API 接入（真实路线规划 971km/过路费/导航步骤 + 真实天气改用 adcode + 真实沿途加油站/餐馆，AMAP_KEY 可配无 key 回退 Mock）+ 货主信用管理页（`/credits`：列出全部货主评分/好坏差/黑名单/标签/备注，可评价（👍+1/0/👎−3+标签+备注）、移出黑名单，从"我的"页入口进入）
 - [x] **UI 改版 v2（P-01~P-06）**：五页信息层级重做（首页主视觉唯一 / 记一单四段 / 账本三层折叠 / 生活账 / 我的车算式）+ 设计 token（字号五档、触控 44px、圆角）+ 30 个自绘线性图标 + 真实到手口径（货运净收益 − 生活支出）+ 一句话/语音记账（规则解析 → 候选卡片 → 确认后逐条入库；中文口语金额由代码抽取，LLM 不参与）
+- [x] **数据管理**：一键清空演示数据（账本 + 生活账；需显式 `confirm`，不动车辆档案/偏好/账号/订单/信用，清了不可撤销）
 - [ ] **P17 真实化冲刺**：真实货源 API、短信/行情 Key 接入、微信扫码、HTTPS 正式部署、小程序真机联调、服务端 PDF 报表
 
 > 需求来源、优先级理由与 P17 逐项 DoD 见 [docs/PRD.md](docs/PRD.md)；本列表只保留状态。

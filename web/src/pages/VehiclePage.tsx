@@ -60,6 +60,11 @@ export default function VehiclePage() {
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState('');
 
+  // 数据管理：清空演示数据（账本 + 生活账）
+  const [demoCounts, setDemoCounts] = useState<{ books: number; life: number } | null>(null);
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [clearing, setClearing] = useState(false);
+
   // 更多设置：账号
   const [token, setToken] = useState<string>(() => localStorage.getItem('fr_token') ?? '');
   const [loggedIn, setLoggedIn] = useState<DriverAccount | null>(null);
@@ -74,6 +79,28 @@ export default function VehiclePage() {
   const flash = (msg: string) => {
     setToast(msg);
     setTimeout(() => setToast(''), 2500);
+  };
+
+  /** 刷新演示数据条数（账本 + 生活账） */
+  const refreshDemoCounts = () => {
+    Promise.all([api.listBooks().catch(() => []), api.listLife().catch(() => [])])
+      .then(([books, life]) => setDemoCounts({ books: books.length, life: life.length }))
+      .catch(() => setDemoCounts(null));
+  };
+
+  /** 清空演示数据：后端要求显式 confirm，清了不可撤销 */
+  const clearDemoData = async () => {
+    setClearing(true);
+    try {
+      const r = await api.clearDemo();
+      flash(`已清空 ${r.removed.books} 条账本、${r.removed.life} 条生活账`);
+      setConfirmClear(false);
+      refreshDemoCounts();
+    } catch (e) {
+      flash(`清空失败：${(e as Error).message}`);
+    } finally {
+      setClearing(false);
+    }
   };
 
   const load = () => {
@@ -101,6 +128,7 @@ export default function VehiclePage() {
         if (r.error) setDriverErr(r.error);
       })
       .catch(() => setDriverErr('司机账号需 SQLite 模式（PERSIST=sqlite）'));
+    refreshDemoCounts();
     if (token) {
       api
         .me(token)
@@ -515,6 +543,35 @@ export default function VehiclePage() {
             新建司机
           </button>
         </div>
+      </details>
+
+      <details className="more">
+        <summary>数据管理</summary>
+
+        <div className="list-hd">演示数据</div>
+        <div className="tip" style={{ marginTop: 0 }}>
+          录真实数据前可以一键清空演示账目；车辆档案、底线偏好、账号、订单与信用都不会动。
+        </div>
+        <div className="row" style={{ marginTop: 8 }}>
+          <div className="row-l">
+            <div className="row-t">
+              账本 {demoCounts ? `${demoCounts.books} 条` : '读取中…'} · 生活账{' '}
+              {demoCounts ? `${demoCounts.life} 条` : '读取中…'}
+            </div>
+            <div className="row-s">只清账本与生活账，清了不可撤销</div>
+          </div>
+          <button className="row-x" onClick={() => setConfirmClear(c => !c)}>
+            {confirmClear ? '取消' : '清空'}
+          </button>
+        </div>
+        {confirmClear && (
+          <div className="tip" style={{ color: 'var(--red)' }}>
+            确认清空{demoCounts ? `这 ${demoCounts.books + demoCounts.life} 条` : '全部'}演示账目？无法撤销。
+            <button className="btn-g" style={{ marginTop: 8 }} disabled={clearing} onClick={clearDemoData}>
+              {clearing ? '清空中…' : '确认清空'}
+            </button>
+          </div>
+        )}
       </details>
 
       {toast && <div className="tip">{toast}</div>}

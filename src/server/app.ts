@@ -837,6 +837,27 @@ export function createApp(
     }
   });
 
+  // 清空演示数据：POST /api/demo/clear { confirm: true }
+  // 只清「账本 + 生活账」——录真实数据前一键回到空账；
+  // 车辆档案、底线偏好、账号、订单、货主信用都不动。
+  // 必须显式 confirm，防止误触或预请求把真实账目清掉；清了不可撤销。
+  app.post('/api/demo/clear', async (req: Request, res: Response) => {
+    try {
+      const confirm = (req.body as { confirm?: unknown } | undefined)?.confirm;
+      if (confirm !== true) {
+        res.status(400).json({ error: '需要 confirm: true 才会清空（不可撤销）' });
+        return;
+      }
+      const books = await reposFinal.book.listAll();
+      const life = await reposFinal.life.listAll();
+      for (const b of books) await reposFinal.book.remove(b.id);
+      for (const l of life) await reposFinal.life.remove(l.id);
+      res.json({ ok: true, removed: { books: books.length, life: life.length } });
+    } catch (e) {
+      res.status(500).json({ error: (e as Error).message });
+    }
+  });
+
   // ---------- P4 路线环境 ----------
 
   // 路线策略选项
